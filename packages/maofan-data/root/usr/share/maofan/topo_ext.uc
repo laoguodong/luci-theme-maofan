@@ -870,7 +870,7 @@ function load_dpi_dom_map() {
 function match_dom_app(host, dmap, eng) {
 	if (!length(host))
 		return eng == 'elephant' ? '大象流(无域名)' : '';
-	let ch = replace(lc(trim(host)), /\.lan$/, '');
+	let ch = replace(lc(trim(host)), /\.(lan|home|local|internal)$/, '');
 	if (length(ch)) {
 		let parts = split(ch, '.');
 		let n = length(parts);
@@ -879,6 +879,8 @@ function match_dom_app(host, dmap, eng) {
 			if (dmap[sub])
 				return dmap[sub];
 		}
+		if (ch == 'localhost')
+			return '本地回环(localhost)';
 		if (match(ch, /\.(in-addr|ip6)\.arpa$/))
 			return 'DNS反向解析(PTR)';
 		if (match(ch, /^198\.18\./))
