@@ -7,7 +7,6 @@
 
 	const boardinfo = ubus.call('system', 'board') ?? {};
 	const hostname = striptags(boardinfo.hostname ?? 'OpenWrt');
-	const model = striptags(boardinfo.model ?? '');
 	let custom_brand = uci.get('maofan', 'main', 'brand_title');
 	const brand_title = striptags((type(custom_brand) == 'string' && length(trim(custom_brand))) ? trim(custom_brand) : (length(trim('' + (boardinfo.hostname ?? ''))) ? trim('' + boardinfo.hostname) : (version.distname ?? 'OpenWrt')));
 
@@ -101,9 +100,6 @@
 								<img class="mf-login-cat" src="{{ media }}/cat-logo.svg" alt="">
 							</span>
 						</div>
-						{% if (model): %}
-							<div class="mf-login-model">{{ entityencode(model, true) }}</div>
-						{% endif %}
 					</div>
 					<div id="mf-login-mode" class="mf-mode-switch" role="group" aria-label="深浅模式切换">
 						<button type="button" class="mf-mode-btn" data-mode="light" title="浅色模式" aria-label="浅色模式">
