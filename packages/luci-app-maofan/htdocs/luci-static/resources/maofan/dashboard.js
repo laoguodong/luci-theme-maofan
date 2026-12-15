@@ -904,7 +904,7 @@ function mount(root, api) {
 
 	var css = document.createElement('link');
 	css.rel = 'stylesheet';
-	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-24';
+	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-25';
 	document.head.appendChild(css);
 	root.classList.add('mf-dashboard');
 
@@ -4642,7 +4642,7 @@ function mount(root, api) {
 							add(el('div', 'mf-ha-peer-top'), [
 								add(el('span', 'mf-ha-peer-left'), [
 									el('i', 'mf-dot ' + (p.online ? 'is-up' : 'is-down')),
-									el('strong', 'mf-ha-peer-name', roleLabel + ' · ' + hostLabel)
+									el('strong', 'mf-ha-peer-name', roleLabel)
 								]),
 								add(el('span', 'mf-ha-peer-badges'), [
 									el('span', 'mf-ha-peer-badge ' + (p.is_self ? 'is-self' : (p.online ? 'is-ok' : 'is-down')), badgeTxt),
@@ -4650,9 +4650,10 @@ function mount(root, api) {
 								])
 							]),
 							add(el('div', 'mf-ha-peer-bot'), [
-								el('span', 'mf-note', [p.ip, memStr, upStr].filter(Boolean).join(' · ')),
+								el('span', 'mf-note', hostLabel + ' · ' + p.ip),
 								link
 							]),
+							el('div', 'mf-note', [memStr, upStr].filter(Boolean).join(' · ')),
 							optStr ? el('div', 'mf-note mf-ha-peer-opt', optStr) : null
 						]);
 					});
@@ -4677,23 +4678,23 @@ function mount(root, api) {
 					var rateStr = (wi && wi.rate && wi.rate.rx != null) ? ('↓' + formatBpsCompact(wi.rate.rx * 8) + ' ↑' + formatBpsCompact(wi.rate.tx * 8)) : '';
 					var latStr = (wi && wi.gateway_latency_ms != null) ? ((wi.gateway_latency_ms < 1 ? '<1' : Math.round(wi.gateway_latency_ms)) + 'ms') : '';
 					var wtPct = polWeights[mi.name];
-					var metaParts = [mi.up ? ('在线 ' + formatUptime(mi.online)) : '离线'];
-					if (mi.score != null) metaParts.push('评分 ' + mi.score);
-					if (mi.track_total > 0) metaParts.push('探测 ' + mi.track_up + '/' + mi.track_total);
-					if (latStr) metaParts.push('延迟 ' + latStr);
+					var line1Parts = [mi.up ? ('在线 ' + formatUptime(mi.online)) : '离线'];
+					if (mi.score != null) line1Parts.push('评分 ' + mi.score);
+					var line2Parts = [];
+					if (mi.track_total > 0) line2Parts.push('探测 ' + mi.track_up + '/' + mi.track_total);
+					if (latStr) line2Parts.push('延迟 ' + latStr);
 					return add(el('div', 'mf-mwan-item ' + cls), [
 						add(el('div', 'mf-mwan-top'), [
 							add(el('span', 'mf-ha-peer-left'), [
 								el('i', 'mf-dot ' + cls),
 								el('strong', '', mi.name),
-								wtPct != null ? el('span', 'mf-sw-type', '权重 ' + wtPct + '%') : null
+								wtPct != null ? el('span', 'mf-sw-type', wtPct + '%') : null
 							]),
-							add(el('span', 'mf-ha-peer-badges'), [
-								rateStr ? el('span', 'mf-mwan-rate', rateStr) : null,
-								el('span', 'mf-ha-peer-badge ' + (mi.up ? 'is-ok' : 'is-down'), mi.up ? '在线' : '离线')
-							])
+							el('span', 'mf-ha-peer-badge ' + (mi.up ? 'is-ok' : 'is-down'), mi.up ? '在线' : '离线')
 						]),
-						el('div', 'mf-note', metaParts.join(' · '))
+						rateStr ? el('div', 'mf-mwan-rate', rateStr) : null,
+						el('div', 'mf-note', line1Parts.join(' · ')),
+						line2Parts.length ? el('div', 'mf-note', line2Parts.join(' · ')) : null
 					]);
 				});
 				cols.push(add(el('div', 'mf-ha-col'), [
@@ -4706,15 +4707,39 @@ function mount(root, api) {
 			}
 
 			if (s.easytier && Array.isArray(s.easytier.peers) && s.easytier.peers.length) {
-				var etChips = s.easytier.peers.map(function(ep) {
-					var latT = ep.lat_ms != null ? (' ' + Math.round(ep.lat_ms) + 'ms') : '';
-					var protoT = ep.tunnel_proto && ep.tunnel_proto !== '-' ? (' ' + ep.tunnel_proto) : '';
-					return el('span', 'mf-mini-chip is-et', (ep.hostname || ep.ipv4) + (ep.ipv4 ? (' (' + ep.ipv4 + ')') : '') + latT + protoT);
+				var et = s.easytier;
+				var etHead = add(el('div', 'mf-ha-subhead'), [
+					add(el('span', 'mf-ha-peer-left'), [
+						el('span', 'mf-ha-subtitle', 'EasyTier 异地组网'),
+						el('span', 'mf-note', et.self_ip || 'et0'),
+						et.self_nat ? el('span', 'mf-ha-peer-badge is-info', et.self_nat) : null
+					]),
+					el('span', 'mf-note', et.peers.length + ' 节点在线' +
+						(et.rx_bytes != null && et.tx_bytes != null ? (' · 累计 收 ' + core.bytes(et.rx_bytes) + ' / 发 ' + core.bytes(et.tx_bytes)) : ''))
+				]);
+				var etCards = et.peers.map(function(ep) {
+					var costStr = ep.cost ? String(ep.cost).toUpperCase() : 'P2P';
+					var protoStr = (ep.tunnel_proto && ep.tunnel_proto !== '-') ? String(ep.tunnel_proto).toUpperCase() : '';
+					var tagTxt = protoStr ? (costStr + ' · ' + protoStr) : costStr;
+					var meta = [];
+					if (ep.lat_ms != null) meta.push('延迟 ' + Math.round(ep.lat_ms) + 'ms');
+					if (ep.loss_rate) meta.push('丢包 ' + ep.loss_rate);
+					if (ep.rx_bytes && ep.tx_bytes) meta.push('收 ' + ep.rx_bytes + ' / 发 ' + ep.tx_bytes);
+					return add(el('div', 'mf-et-card'), [
+						add(el('div', 'mf-ha-peer-top'), [
+							add(el('span', 'mf-ha-peer-left'), [
+								el('i', 'mf-dot is-up'),
+								el('strong', '', ep.hostname || ep.ipv4),
+								ep.ipv4 ? el('span', 'mf-note', ep.ipv4) : null
+							]),
+							el('span', 'mf-ha-peer-badge is-ok', tagTxt)
+						]),
+						meta.length ? el('div', 'mf-note', meta.join(' · ')) : null
+					]);
 				});
 				cols.push(add(el('div', 'mf-qos-strip'), [
-					add(el('div', 'mf-qos-subpills'), [
-						el('span', 'mf-note', 'EasyTier 组网 (' + (s.easytier.self_ip || 'et0') + ')：')
-					].concat(etChips))
+					etHead,
+					add(el('div', 'mf-et-grid'), etCards)
 				]));
 			}
 
