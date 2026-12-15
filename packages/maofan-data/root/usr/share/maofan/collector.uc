@@ -6,6 +6,7 @@ import { sample_conntrack_flow, prune_conntrack_flows } from './conntrack-accoun
 import { discover_wans, sample_wan_counters } from './wan.uc';
 import { query_wireless } from './wifi.uc';
 import { canon_ip } from './iputil.uc';
+import { read_keepalived, read_pon, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch } from './topo_ext.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const HISTORY_TMP = '/tmp/maofan-history.json.new';
@@ -30,6 +31,9 @@ const WALLPAPER_PATH = '/tmp/maofan-wallpapers.json';
 const WALLPAPER_LOCK = '/tmp/maofan-wallpapers.lock';
 const WALLPAPER_REFRESH_INTERVAL = 21600; // 6 hours
 const WALLPAPER_RETRY_STEPS = [20, 60, 180, 900]; // Progressive boot/failure backoff (#29)
+const EXT_PATH = '/tmp/maofan-ext.json';
+const EXT_TMP = '/tmp/maofan-ext.json.new';
+const EXT_PEER_INTERVAL = 6;
 
 let running = true;
 signal('SIGTERM', () => { running = false; });
@@ -40,6 +44,9 @@ let stun_host = cfg.get('maofan', 'main', 'stun_host') ?? 'stun6.gou.fan';
 let auto_nat = (cfg.get('maofan', 'main', 'auto_nat') ?? '1') != '0';
 let wallpaper_mode = lc(trim(cfg.get('maofan', 'main', 'wallpaper_mode') ?? 'bing'));
 let wifi_query_mode = lc(trim('' + (cfg.get('maofan', 'main', 'wifi_query') ?? 'auto')));
+let ha_peers_cfg = trim('' + (cfg.get('maofan', 'main', 'ha_peers') ?? '192.168.1.97,192.168.1.98'));
+let switch_url_cfg = trim('' + (cfg.get('maofan', 'main', 'switch_url') ?? 'http://192.168.1.99'));
+let ext_cache = { updated: 0, peers_at: 0, ha_peers: [], switch_panel: null };
 
 let interval = +(cfg.get('maofan', 'main', 'interval') ?? 3);
 if (interval != interval || interval < 1)
@@ -1132,6 +1139,35 @@ while (running) {
 	}
 
 	write_history(now, mono, primary?.name);
+
+	// 7. Refresh HA peer reachability/ports/PON (6s) and switch port telemetry in RAM
+	try {
+		if (length(ha_peers_cfg) && (now - (ext_cache.peers_at ?? 0)) >= EXT_PEER_INTERVAL) {
+			let lka = read_keepalived();
+			let lpon = read_pon(ubus_call);
+			let lboard = ubus_call('system', 'board');
+			let lself = {
+				hostname: lboard?.hostname ?? null,
+				ha: lka?.instances?.[0] ? {
+					state_name: lka.instances[0].state_name,
+					vipset: lka.instances[0].vipset,
+					priority: lka.instances[0].effective_priority
+				} : null,
+				memory: lka?.memory ?? null,
+				pon: lpon,
+				ports: read_local_ports(lpon)
+			};
+			ext_cache.ha_peers = probe_ha_peers(ha_peers_cfg, get_local_ips(wan_info), ext_cache.ha_peers, now, lself);
+			ext_cache.peers_at = now;
+		}
+		if (length(switch_url_cfg)) {
+			ext_cache.switch_panel = fetch_switch(switch_url_cfg, ext_cache.switch_panel, now, ext_cache.ha_peers);
+		}
+		ext_cache.updated = now;
+		if (fs.writefile(EXT_TMP, sprintf('%J', ext_cache)) != null)
+			fs.rename(EXT_TMP, EXT_PATH);
+	} catch (e) {}
+
 	sleep_interruptible(interval);
 }
 

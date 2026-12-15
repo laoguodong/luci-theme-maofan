@@ -22,7 +22,8 @@ define Package/maofan-data/install
 		$(1)/etc/init.d/maofan-collector \
 		$(1)/usr/libexec/maofan-run \
 		$(1)/usr/libexec/maofan-upgrade.sh \
-		$(1)/usr/libexec/rpcd/maofan
+		$(1)/usr/libexec/rpcd/maofan \
+		$(1)/www/cgi-bin/maofan-peer
 endef
 
 define Package/maofan-data/conffiles

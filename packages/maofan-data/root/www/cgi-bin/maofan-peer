@@ -1,0 +1,28 @@
+#!/bin/sh
+printf "Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
+exec ucode -e '
+import * as fs from "fs";
+import { connect } from "ubus";
+import * as ext from "/usr/share/maofan/topo_ext.uc";
+
+let bus = connect();
+let call = (o, m, a) => { try { return bus.call(o, m, a ?? {}) ?? {}; } catch (e) { return {}; } };
+let board = call("system", "board");
+let ka = ext.read_keepalived();
+let pon = ext.read_pon(call);
+let ports = ext.read_local_ports(pon);
+let inst = ka?.instances?.[0] ?? null;
+
+print(sprintf("%J\n", {
+	hostname: board?.hostname ?? null,
+	model: board?.model ?? null,
+	ha: inst ? {
+		state_name: inst.state_name,
+		vipset: inst.vipset,
+		priority: inst.effective_priority
+	} : null,
+	memory: ka?.memory ?? null,
+	pon,
+	ports
+}));
+'

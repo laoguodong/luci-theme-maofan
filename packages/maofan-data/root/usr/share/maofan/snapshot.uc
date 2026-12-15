@@ -5,6 +5,7 @@ import { cursor } from 'uci';
 import { discover_wans, strip_vlan } from './wan.uc';
 import { query_wireless } from './wifi.uc';
 import { canon_ip } from './iputil.uc';
+import { read_keepalived, read_pon, read_mwan3, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch } from './topo_ext.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const bus = connect();
@@ -1278,11 +1279,54 @@ function clean_board_model(b) {
 	return length(host) ? host : (length(raw) ? raw : 'OpenWrt');
 }
 
+let ha_local = read_keepalived();
+let pon = read_pon(call);
+let mwan3 = read_mwan3(call);
+let ha_peers_cfg = trim('' + (cfg.get('maofan', 'main', 'ha_peers') ?? '192.168.1.97,192.168.1.98'));
+let ha_vip_cfg = trim('' + (cfg.get('maofan', 'main', 'ha_vip') ?? '192.168.1.1'));
+let switch_url_cfg = trim('' + (cfg.get('maofan', 'main', 'switch_url') ?? 'http://192.168.1.99'));
+let ext_data = parse(fs.readfile('/tmp/maofan-ext.json') ?? '');
+if (type(ext_data) != 'object' || (now - (ext_data.updated ?? 0)) > 30) {
+	let prev_sw = type(ext_data) == 'object' ? ext_data.switch_panel : null;
+	let prev_peers = type(ext_data) == 'object' ? ext_data.ha_peers : null;
+	let lself = {
+		hostname: board?.hostname ?? null,
+		ha: ha_local?.instances?.[0] ? {
+			state_name: ha_local.instances[0].state_name,
+			vipset: ha_local.instances[0].vipset,
+			priority: ha_local.instances[0].effective_priority
+		} : null,
+		memory: ha_local?.memory ?? null,
+		pon,
+		ports: read_local_ports(pon)
+	};
+	let ha_peers_now = length(ha_peers_cfg) ? probe_ha_peers(ha_peers_cfg, get_local_ips(wan_info), prev_peers, now, lself) : [];
+	ext_data = {
+		updated: now,
+		peers_at: now,
+		ha_peers: ha_peers_now,
+		switch_panel: length(switch_url_cfg) ? fetch_switch(switch_url_cfg, prev_sw, now, ha_peers_now) : null
+	};
+	try {
+		fs.writefile('/tmp/maofan-ext.json', sprintf('%J', ext_data));
+	} catch (e) {}
+}
+let ha = (ha_local || length(ext_data?.ha_peers ?? []) > 0) ? {
+	hostname: board?.hostname ?? null,
+	vip: ha_vip_cfg || null,
+	running: !!(ha_local?.running),
+	instances: ha_local?.instances ?? [],
+	memory: ha_local?.memory ?? null,
+	peers: ext_data?.ha_peers ?? []
+} : null;
+let switch_panel = ext_data?.switch_panel ?? null;
+
 let response = {
 	time: now,
 	uptime: info.uptime,
 	board: {
 		model: clean_board_model(board),
+		hostname: board?.hostname ?? null,
 		release: board.release?.description
 	},
 	wan: {
@@ -1355,6 +1399,10 @@ let response = {
 	},
 	ports,
 	usb_ports,
+	ha,
+	pon,
+	mwan3,
+	switch_panel,
 	nat,
 	nat_running: fs.access('/tmp/maofan-nat.lock'),
 	update: {

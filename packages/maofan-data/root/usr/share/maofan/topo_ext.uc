@@ -1,0 +1,583 @@
+'use strict';
+import * as fs from 'fs';
+
+const SWITCH_INFO_TTL = 300;
+const LINK_SPEED_LABELS = ['禁用', '离线', '10M', '100M', '1000M', '500M', '10G', '2.5G', '5G'];
+
+function run_cmd(cmd) {
+	try {
+		let p = fs.popen(cmd, 'r');
+		if (!p)
+			return '';
+		let out = p.read('all') ?? '';
+		p.close();
+		return out;
+	} catch (e) {
+		return '';
+	}
+}
+
+function parse_json(s) {
+	try {
+		return json(s);
+	} catch (e) {
+		return null;
+	}
+}
+
+function hex_to_num(v) {
+	if (type(v) == 'int' || type(v) == 'double')
+		return v;
+	if (type(v) != 'string' || !length(v))
+		return null;
+	let s = lc(trim(v));
+	if (substr(s, 0, 2) == '0x')
+		s = substr(s, 2);
+	if (!match(s, /^[0-9a-f]+$/))
+		return null;
+	let acc = 0.0;
+	for (let i = 0; i < length(s); i++) {
+		let c = ord(s, i);
+		let d = (c >= 48 && c <= 57) ? (c - 48) : (c - 87);
+		acc = acc * 16.0 + d;
+	}
+	return acc;
+}
+
+function read_mem_resident() {
+	let raw = fs.readfile('/proc/meminfo');
+	if (!raw)
+		return null;
+	let anon = null, slab = null;
+	for (let line in split(raw, '\n')) {
+		let m1 = match(line, /^AnonPages:\s+(\d+)\s+kB/);
+		if (m1)
+			anon = +m1[1];
+		let m2 = match(line, /^Slab:\s+(\d+)\s+kB/);
+		if (m2)
+			slab = +m2[1];
+	}
+	if (anon == null && slab == null)
+		return null;
+	return {
+		anon_kb: anon ?? 0,
+		slab_kb: slab ?? 0,
+		resident_kb: (anon ?? 0) + (slab ?? 0)
+	};
+}
+
+function state_label(st) {
+	if (st == 2) return 'MASTER';
+	if (st == 1) return 'BACKUP';
+	if (st == 3) return 'FAULT';
+	if (st == 0) return 'INIT';
+	return 'UNKNOWN';
+}
+
+export function read_keepalived() {
+	let mem = read_mem_resident();
+	let raw = fs.readfile('/tmp/keepalived.json');
+	let instances = [];
+	if (raw) {
+		let parsed = parse_json(raw);
+		if (type(parsed) == 'array') {
+			for (let item in parsed) {
+				let d = item?.data;
+				if (type(d) != 'object')
+					continue;
+				let vips = [];
+				for (let v in (d.vips ?? [])) {
+					if (type(v) == 'string') {
+						let m = match(v, /^(\d+\.\d+\.\d+\.\d+(\/\d+)?)/);
+						push(vips, m ? m[1] : v);
+					}
+				}
+				let st = d.state;
+				push(instances, {
+					iname: d.iname ?? 'VRRP',
+					state: st,
+					state_name: state_label(st),
+					vrid: d.vrid,
+					base_priority: d.base_priority,
+					effective_priority: d.effective_priority,
+					vipset: !!d.vipset,
+					vips,
+					last_transition: d.last_transition,
+					advert_rcvd: item?.stats?.advert_rcvd ?? 0,
+					advert_sent: item?.stats?.advert_sent ?? 0,
+					become_master: item?.stats?.become_master ?? 0
+				});
+			}
+		}
+	}
+	if (!length(instances) && fs.access('/var/run/keepalived.pid')) {
+		let br_out = run_cmd('ip -4 -o addr show dev br-lan 2>/dev/null');
+		let has_vip = index(br_out, '192.168.1.1/') >= 0;
+		push(instances, {
+			iname: 'VI_LAN',
+			state: has_vip ? 2 : 1,
+			state_name: has_vip ? 'MASTER' : 'BACKUP',
+			vrid: 51,
+			base_priority: null,
+			effective_priority: null,
+			vipset: has_vip,
+			vips: has_vip ? ['192.168.1.1/24'] : [],
+			last_transition: null,
+			advert_rcvd: 0,
+			advert_sent: 0,
+			become_master: 0
+		});
+	}
+	if (!length(instances) && !mem)
+		return null;
+	return {
+		running: length(instances) > 0,
+		instances,
+		memory: mem
+	};
+};
+
+export function read_pon(ubus_call) {
+	if (fs.access('/usr/sbin/pon-status', 'x')) {
+		let raw = run_cmd('/usr/sbin/pon-status 2>/dev/null');
+		let d = parse_json(raw);
+		if (type(d) == 'object' && (d.mode || d.summary)) {
+			return {
+				mode: d.mode ?? null,
+				ploam_state: d.summary?.ploam_state ?? null,
+				onu_id: d.summary?.onu_id ?? null,
+				omcc: d.summary?.omcc ?? null,
+				link_up: !!d.summary?.pon_omci_link_up,
+				olt_vendor: d.itu?.omci?.olt_vendor ?? null,
+				omci_rx: d.summary?.omci_rx ?? null,
+				omci_tx: d.summary?.omci_tx ?? null
+			};
+		}
+	}
+	if (ubus_call) {
+		let st = ubus_call('luci.rtl9617c-pon', 'status');
+		if (type(st) == 'object' && st.activation) {
+			return {
+				mode: 'pon',
+				ploam_state: st.activation?.omcc == '1' ? 'O5' : null,
+				onu_id: st.activation?.omcc_onu_id ? +st.activation.omcc_onu_id : null,
+				omcc: st.activation?.omcc ? +st.activation.omcc : null,
+				link_up: st.activation?.omcc == '1',
+				olt_vendor: null,
+				omci_rx: null,
+				omci_tx: null
+			};
+		}
+	}
+	return null;
+};
+
+export function read_mwan3(ubus_call) {
+	if (!ubus_call)
+		return null;
+	let st = ubus_call('mwan3', 'status');
+	if (type(st) != 'object' || type(st.interfaces) != 'object')
+		return null;
+	let ifaces = [];
+	for (let name, info in st.interfaces) {
+		if (type(info) != 'object')
+			continue;
+		let tracks = info.track_ip ?? [];
+		let track_up = 0;
+		for (let t in tracks) {
+			if (t?.status == 'up')
+				track_up++;
+		}
+		push(ifaces, {
+			name,
+			status: info.status ?? 'unknown',
+			up: !!info.up,
+			running: !!info.running,
+			tracking: info.tracking ?? null,
+			online: info.online ?? 0,
+			uptime: info.uptime ?? 0,
+			score: info.score ?? null,
+			lost: info.lost ?? 0,
+			track_up,
+			track_total: length(tracks)
+		});
+	}
+	let policies = {};
+	if (type(st.policies) == 'object') {
+		for (let pname, plist in st.policies) {
+			if (type(plist) == 'array') {
+				let members = [];
+				for (let m in plist) {
+					if (m?.interface)
+						push(members, { interface: m.interface, percent: m.percent ?? 0 });
+				}
+				policies[pname] = members;
+			}
+		}
+	}
+	return { interfaces: ifaces, policies };
+};
+
+export function get_local_ips(wan_info) {
+	let ips = {};
+	for (let item in (wan_info?.dump_list ?? [])) {
+		for (let a in (item?.['ipv4-address'] ?? [])) {
+			if (type(a?.address) == 'string')
+				ips[a.address] = true;
+		}
+	}
+	return ips;
+};
+
+function read_num_file(path) {
+	let v = fs.readfile(path);
+	return v == null ? null : +trim(v);
+}
+
+function format_link_speed(mbps, up) {
+	if (!up)
+		return '未连接';
+	if (mbps == null || mbps <= 0)
+		return '已连接';
+	if (mbps >= 10000)
+		return (mbps / 1000) + 'G';
+	if (mbps == 2500)
+		return '2.5G';
+	if (mbps == 5000)
+		return '5G';
+	return mbps + 'M';
+}
+
+export function read_local_ports(pon) {
+	let ports = [];
+	if (fs.access('/sys/class/net/pon0/operstate')) {
+		let op = lc(trim(fs.readfile('/sys/class/net/pon0/operstate') ?? ''));
+		let up = (op == 'up') || !!(pon?.link_up);
+		let pmode = pon?.mode ? uc(pon.mode) : 'PON';
+		let pstate = pon?.ploam_state ? (' ' + pon.ploam_state) : '';
+		push(ports, {
+			name: 'pon0',
+			label: 'PON 光口',
+			type: 'pon',
+			up,
+			speed_label: up ? (pmode + pstate) : '未注册',
+			rx_bytes: read_num_file('/sys/class/net/pon0/statistics/rx_bytes'),
+			tx_bytes: read_num_file('/sys/class/net/pon0/statistics/tx_bytes')
+		});
+	}
+	let lan_devs = [];
+	for (let p in (fs.glob('/sys/class/net/lan*') ?? [])) {
+		let b = replace(p, /^.*\//, '');
+		if (match(b, /^lan[0-9]+$/))
+			push(lan_devs, b);
+	}
+	sort(lan_devs);
+	for (let dev in lan_devs) {
+		let op = lc(trim(fs.readfile('/sys/class/net/' + dev + '/operstate') ?? ''));
+		let up = (op == 'up');
+		let spd = read_num_file('/sys/class/net/' + dev + '/speed');
+		push(ports, {
+			name: dev,
+			label: uc(dev),
+			type: 'rj45',
+			up,
+			speed_label: format_link_speed(spd, up),
+			rx_bytes: read_num_file('/sys/class/net/' + dev + '/statistics/rx_bytes'),
+			tx_bytes: read_num_file('/sys/class/net/' + dev + '/statistics/tx_bytes')
+		});
+	}
+	return ports;
+};
+
+function attach_port_rates(ports, prev_ports, dt) {
+	if (type(ports) != 'array')
+		return [];
+	let prev_map = {};
+	for (let pp in (prev_ports ?? [])) {
+		if (pp?.name)
+			prev_map[pp.name] = pp;
+	}
+	let out = [];
+	for (let p in ports) {
+		let prev = prev_map[p.name];
+		let rx_bps = null, tx_bps = null;
+		if (dt > 0 && dt <= 60 && prev) {
+			if (p.rx_bytes != null && prev.rx_bytes != null && p.rx_bytes >= prev.rx_bytes)
+				rx_bps = ((p.rx_bytes - prev.rx_bytes) * 8.0) / dt;
+			if (p.tx_bytes != null && prev.tx_bytes != null && p.tx_bytes >= prev.tx_bytes)
+				tx_bps = ((p.tx_bytes - prev.tx_bytes) * 8.0) / dt;
+		}
+		push(out, {
+			name: p.name,
+			label: p.label,
+			type: p.type,
+			up: p.up,
+			speed_label: p.speed_label,
+			rx_bytes: p.rx_bytes,
+			tx_bytes: p.tx_bytes,
+			rx_bps,
+			tx_bps
+		});
+	}
+	return out;
+}
+
+function fetch_json(full_url) {
+	let cmd = 'uclient-fetch -q -T 2 -O - ' + full_url + ' 2>/dev/null';
+	let raw = run_cmd(cmd);
+	let parsed = parse_json(raw);
+	if (parsed != null)
+		return parsed;
+	raw = run_cmd('curl -fsS --max-time 2 ' + full_url + ' 2>/dev/null || wget -q -T 2 -O - ' + full_url + ' 2>/dev/null');
+	return parse_json(raw);
+}
+
+export function probe_ha_peers(peers_raw, local_ips, prev_peers, now, local_self) {
+	if (type(peers_raw) != 'string' || !length(trim(peers_raw)))
+		return [];
+	let prev_map = {};
+	for (let pp in (prev_peers ?? [])) {
+		if (pp?.ip)
+			prev_map[pp.ip] = pp;
+	}
+	let out = [];
+	let seen = {};
+	for (let tok in split(trim(peers_raw), /[ \t\r\n,]+/)) {
+		if (!match(tok, /^\d{1,3}(\.\d{1,3}){3}$/) || seen[tok])
+			continue;
+		seen[tok] = true;
+		let prev = prev_map[tok];
+		let dt = (now && prev?.updated && now > prev.updated) ? (now - prev.updated) : 0;
+		if (local_ips?.[tok]) {
+			let lports = attach_port_rates(local_self?.ports ?? [], prev?.ports, dt);
+			push(out, {
+				ip: tok,
+				is_self: true,
+				online: true,
+				rtt_ms: 0,
+				updated: now ?? time(),
+				hostname: local_self?.hostname ?? null,
+				ha: local_self?.ha ?? null,
+				memory: local_self?.memory ?? null,
+				pon: local_self?.pon ?? null,
+				ports: lports
+			});
+			continue;
+		}
+		let raw = run_cmd('ping -c 1 -W 1 ' + tok + ' 2>/dev/null');
+		let m = match(raw, /time=([0-9.]+)\s*ms/);
+		let ok = (index(raw, '1 packets received') >= 0 || index(raw, '1 received') >= 0 || m != null);
+		let peer_info = ok ? fetch_json('http://' + tok + '/cgi-bin/maofan-peer') : null;
+		let rports = type(peer_info?.ports) == 'array'
+			? attach_port_rates(peer_info.ports, prev?.ports, dt)
+			: (prev?.ports ?? []);
+		push(out, {
+			ip: tok,
+			is_self: false,
+			online: ok,
+			rtt_ms: m ? (+m[1]) : null,
+			updated: now ?? time(),
+			hostname: peer_info?.hostname ?? prev?.hostname ?? null,
+			ha: peer_info?.ha ?? prev?.ha ?? null,
+			memory: peer_info?.memory ?? prev?.memory ?? null,
+			pon: peer_info?.pon ?? prev?.pon ?? null,
+			ports: rports
+		});
+	}
+	return out;
+};
+
+function hex_to_int(v) {
+	let n = hex_to_num(v);
+	return n == null ? null : int(n);
+}
+
+function read_ip_neigh_macs() {
+	let mac_to_ip = {};
+	let raw = run_cmd('ip neigh show dev br-lan 2>/dev/null');
+	for (let line in split(raw, '\n')) {
+		let m = match(line, /^(\d+\.\d+\.\d+\.\d+)\s+lladdr\s+([0-9a-fA-F:]{17})\s+(\S+)/);
+		if (m && m[3] != 'FAILED') {
+			let mac = lc(m[2]);
+			let ip = m[1];
+			if (!mac_to_ip[mac])
+				mac_to_ip[mac] = ip;
+		}
+	}
+	for (let dev in ['br-lan', 'lan1']) {
+		let lmac = lc(trim(fs.readfile('/sys/class/net/' + dev + '/address') ?? ''));
+		if (length(lmac) == 17 && !mac_to_ip[lmac]) {
+			let br = run_cmd('ip -4 -o addr show dev br-lan 2>/dev/null');
+			let m = match(br, /inet\s+(\d+\.\d+\.\d+\.\d+)\//);
+			if (m) mac_to_ip[lmac] = m[1];
+		}
+	}
+	return mac_to_ip;
+}
+
+function fetch_switch_l2(url, log_to_phys, mac_to_ip) {
+	let by_port = {};
+	let seen_idx = {};
+	let idx = 0;
+	for (let page = 0; page < 10; page++) {
+		let batch = fetch_json(url + '/l2.json?idx=' + idx);
+		if (type(batch) != 'array' || !length(batch))
+			break;
+		let dup = false;
+		let last_idx = idx;
+		for (let e in batch) {
+			let eidx = hex_to_int(e?.idx);
+			if (eidx == null)
+				continue;
+			last_idx = eidx;
+			if (seen_idx['' + eidx]) {
+				dup = true;
+				continue;
+			}
+			seen_idx['' + eidx] = true;
+			let pnum = log_to_phys['' + e.port] ?? e.port;
+			if (pnum == 9)
+				continue;
+			let key = '' + pnum;
+			if (!by_port[key])
+				by_port[key] = { macs: {}, ips: {} };
+			let mac = lc('' + (e.mac ?? ''));
+			if (length(mac) == 17) {
+				by_port[key].macs[mac] = true;
+				let ip = mac_to_ip[mac];
+				if (ip)
+					by_port[key].ips[ip] = true;
+			}
+		}
+		if (dup)
+			break;
+		idx = last_idx + 1;
+	}
+	return by_port;
+}
+
+export function fetch_switch(switch_url, prev_switch, now, ha_peers) {
+	let url = trim('' + (switch_url ?? ''));
+	if (!length(url) || !match(url, /^https?:\/\/[A-Za-z0-9._:-]+$/))
+		return null;
+	url = replace(url, /\/+$/, '');
+
+	let info = prev_switch?.info ?? null;
+	let info_at = prev_switch?.info_at ?? 0;
+	if (!info || (now - info_at) >= SWITCH_INFO_TTL) {
+		let iparsed = fetch_json(url + '/information.json');
+		if (type(iparsed) == 'object') {
+			info = {
+				hw_ver: iparsed.hw_ver ?? null,
+				sw_ver: iparsed.sw_ver ?? null,
+				ip_address: iparsed.ip_address ?? null,
+				mac_address: iparsed.mac_address ?? null
+			};
+			info_at = now;
+		}
+	}
+
+	let sparsed = fetch_json(url + '/status.json');
+	if (type(sparsed) != 'array') {
+		return {
+			online: false,
+			url,
+			info,
+			info_at,
+			updated: now,
+			ports: prev_switch?.ports ?? []
+		};
+	}
+
+	let log_to_phys = {};
+	for (let item in sparsed) {
+		if (type(item) == 'object' && item.logPort != null && item.portNum != null)
+			log_to_phys['' + item.logPort] = +item.portNum;
+	}
+
+	let l2_by_port = prev_switch?.l2_by_port ?? null;
+	let l2_at = prev_switch?.l2_at ?? 0;
+	if (!l2_by_port || (now - l2_at) >= 15) {
+		l2_by_port = fetch_switch_l2(url, log_to_phys, read_ip_neigh_macs());
+		l2_at = now;
+	}
+
+	let peer_ip_label = {};
+	for (let i = 0; i < length(ha_peers ?? []); i++) {
+		let hp = ha_peers[i];
+		if (hp?.ip)
+			peer_ip_label[hp.ip] = (i == 0 ? '主光猫 ' : (i == 1 ? '备光猫 ' : '节点 ')) + replace(hp.ip, /^192\.168\.1\./, '.');
+	}
+
+	let prev_by_port = {};
+	for (let p in (prev_switch?.ports ?? [])) {
+		if (p?.port_num != null)
+			prev_by_port['' + p.port_num] = p;
+	}
+	let dt = (prev_switch?.updated && now > prev_switch.updated) ? (now - prev_switch.updated) : 0;
+
+	let ports = [];
+	for (let item in sparsed) {
+		if (type(item) != 'object' || item.portNum == null)
+			continue;
+		let pnum = +item.portNum;
+		let lidx = +(item.link ?? 0);
+		let enabled = !!item.enabled;
+		let up = enabled && lidx >= 1;
+		let speed_label = !enabled ? '禁用' : (LINK_SPEED_LABELS[lidx + 1] ?? '未知');
+		let rx_bytes = hex_to_num(item.rxBytes);
+		let tx_bytes = hex_to_num(item.txBytes);
+		let prev = prev_by_port['' + pnum];
+		let rx_bps = null, tx_bps = null;
+		if (dt > 0 && dt <= 60 && prev) {
+			if (rx_bytes != null && prev.rx_bytes != null && rx_bytes >= prev.rx_bytes)
+				rx_bps = ((rx_bytes - prev.rx_bytes) * 8.0) / dt;
+			if (tx_bytes != null && prev.tx_bytes != null && tx_bytes >= prev.tx_bytes)
+				tx_bps = ((tx_bytes - prev.tx_bytes) * 8.0) / dt;
+		}
+		let l2p = l2_by_port['' + pnum];
+		let mac_count = l2p ? length(keys(l2p.macs)) : 0;
+		let port_ips = l2p ? keys(l2p.ips) : [];
+		let detected_peer = null;
+		let detected_ip = null;
+		for (let pip in port_ips) {
+			if (peer_ip_label[pip]) {
+				detected_peer = peer_ip_label[pip];
+				detected_ip = pip;
+				break;
+			}
+		}
+		if (!detected_peer && mac_count > 0)
+			detected_peer = mac_count + ' 台设备';
+
+		push(ports, {
+			port_num: pnum,
+			log_port: item.logPort ?? pnum,
+			name: trim('' + (item.name ?? '')),
+			is_sfp: !!item.isSFP,
+			enabled,
+			link: lidx,
+			up,
+			speed_label,
+			mac_count,
+			detected_peer,
+			detected_ip,
+			rx_bytes,
+			tx_bytes,
+			rx_bps,
+			tx_bps
+		});
+	}
+	sort(ports, (a, b) => a.port_num - b.port_num);
+
+	return {
+		online: true,
+		url,
+		info,
+		info_at,
+		l2_at,
+		l2_by_port,
+		updated: now,
+		ports
+	};
+};

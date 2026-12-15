@@ -56,6 +56,7 @@ def is_executable(path):
 		'/rpcd/maofan' in path
 		or '/libexec/maofan-run' in path
 		or '/libexec/maofan-upgrade.sh' in path
+		or '/cgi-bin/maofan-peer' in path
 		or 'uci-defaults/' in path
 		or 'etc/init.d/' in path
 	)
@@ -74,9 +75,12 @@ for pkg, deps in DEPS.items():
 			rel = f.relative_to(base)
 			if any(part.startswith('.') for part in rel.parts):
 				continue
-			path = prefix + str(rel)
+			path = prefix + rel.as_posix()
 			mode = 0o755 if is_executable(path) else 0o644
-			files.append(('./' + path, f.read_bytes(), mode))
+			raw = f.read_bytes()
+			if f.suffix in ('.sh', '.uc', '.ut', '.js', '.css', '.json', '.c', '.h') or is_executable(path) or 'etc/config/' in path:
+				raw = raw.replace(b'\r\n', b'\n')
+			files.append(('./' + path, raw, mode))
 
 	control = (
 		f'Package: {pkg}\n'

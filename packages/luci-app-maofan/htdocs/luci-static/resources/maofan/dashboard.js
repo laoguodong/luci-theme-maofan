@@ -873,7 +873,7 @@ function mount(root, api) {
 
 	var css = document.createElement('link');
 	css.rel = 'stylesheet';
-	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-18';
+	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-20';
 	document.head.appendChild(css);
 	root.classList.add('mf-dashboard');
 
@@ -1942,12 +1942,26 @@ function mount(root, api) {
 		var statusWanText = el('strong', '', '网络检测中');
 		var statusDevText = el('span', '', '0 台已发现设备');
 		var statusUptimeText = el('span', '', '已运行 —');
+		var statusHaSep = el('span', 'mf-status-sep', '');
+		var statusHaBadge = el('span', 'mf-status-pill', '');
+		var statusHaItem = add(el('span', 'mf-status-item'), [statusHaBadge]);
+		statusHaSep.style.display = 'none';
+		statusHaItem.style.display = 'none';
+		var statusPonSep = el('span', 'mf-status-sep', '');
+		var statusPonBadge = el('span', 'mf-status-pill is-info', '');
+		var statusPonItem = add(el('span', 'mf-status-item'), [statusPonBadge]);
+		statusPonSep.style.display = 'none';
+		statusPonItem.style.display = 'none';
 		var statusEl = add(el('div', 'mf-status'), [
 			add(el('span', 'mf-status-item'), [statusDot, statusWanText]),
 			el('span', 'mf-status-sep', ''),
 			add(el('span', 'mf-status-item'), [icon('devices', 'mf-status-ico'), statusDevText]),
 			el('span', 'mf-status-sep', ''),
-			add(el('span', 'mf-status-item'), [icon('clock', 'mf-status-ico'), statusUptimeText])
+			add(el('span', 'mf-status-item'), [icon('clock', 'mf-status-ico'), statusUptimeText]),
+			statusHaSep,
+			statusHaItem,
+			statusPonSep,
+			statusPonItem
 		]);
 
 		var errorEl = el('div', 'mf-notice warn', '');
@@ -2373,7 +2387,40 @@ function mount(root, api) {
 			rightBottomCol
 		]);
 
-		add(root, [top, statusEl, errorEl, metrics, rowMid, rowBottom, portsCard]);
+		// HA Cluster & MWAN3 full-width summary card + Full-width Topology & 3-Device Ports card
+		var haCard = el('section', 'mf-card mf-ha-card');
+		var haRolePill = el('span', 'mf-badge muted', '未运行');
+		var haCardHead = cardHeader('router', '双机高可用与多线策略', 'mf-up', haRolePill);
+		var haBody = el('div', 'mf-ha-grid-body');
+		add(haCard, [haCardHead, haBody]);
+		haCard.style.display = 'none';
+
+		var switchCard = el('section', 'mf-card mf-topo-card');
+		var switchModelPill = el('span', 'mf-pill-muted', '');
+		var switchOnlinePill = el('span', 'mf-badge muted', '检测中');
+		var switchOpenLink = el('a', 'mf-kpi-ext-link', '交换机管理 ↗');
+		switchOpenLink.target = '_blank';
+		switchOpenLink.rel = 'noreferrer';
+		var switchHeadRight = add(el('div', 'mf-sw-head-right'), [switchOnlinePill, switchOpenLink]);
+		var switchHeadLeft = add(el('div', 'mf-card-title-left'), [
+			icon('wired', 'mf-card-ico mf-down'),
+			el('h3', '', '全屋网络拓扑与三机端口'),
+			switchModelPill
+		]);
+		var switchCardHead = add(el('div', 'mf-card-head'), [switchHeadLeft, switchHeadRight]);
+		var topoSvgWrap = el('div', 'mf-topo-svg-wrap');
+		var switchPortsGrid = el('div', 'mf-all-ports-cols');
+		var switchFootNote = el('div', 'mf-note mf-sw-foot', '');
+		add(switchCard, [switchCardHead, topoSvgWrap, switchPortsGrid, switchFootNote]);
+		switchCard.style.display = 'none';
+
+		var rowCluster = add(el('div', 'mf-row-cluster-stack'), [
+			haCard,
+			switchCard
+		]);
+		rowCluster.style.display = 'none';
+
+		add(root, [top, statusEl, errorEl, metrics, rowMid, rowBottom, rowCluster, portsCard]);
 
 		var overlayHelpers = {
 			icon: icon,
@@ -2406,6 +2453,12 @@ function mount(root, api) {
 			statusWanText: statusWanText,
 			statusDevText: statusDevText,
 			statusUptimeText: statusUptimeText,
+			statusHaSep: statusHaSep,
+			statusHaItem: statusHaItem,
+			statusHaBadge: statusHaBadge,
+			statusPonSep: statusPonSep,
+			statusPonItem: statusPonItem,
+			statusPonBadge: statusPonBadge,
 			errorEl: errorEl,
 			downNum: downCard.numEl,
 			downUnit: downCard.unitEl,
@@ -2479,7 +2532,18 @@ function mount(root, api) {
 			featuresWrap: featuresWrap,
 			wifiCard: wifiCard,
 			wifiListEl: wifiListEl,
-			quickCard: quickCard
+			quickCard: quickCard,
+			rowCluster: rowCluster,
+			haCard: haCard,
+			haRolePill: haRolePill,
+			haBody: haBody,
+			switchCard: switchCard,
+			switchModelPill: switchModelPill,
+			switchOnlinePill: switchOnlinePill,
+			switchOpenLink: switchOpenLink,
+			topoSvgWrap: topoSvgWrap,
+			switchPortsGrid: switchPortsGrid,
+			switchFootNote: switchFootNote
 		};
 		return ui;
 	}
@@ -2894,6 +2958,31 @@ function mount(root, api) {
 		setText(ui.natTitleEl, isMultiWan ? 'NAT 类型' : uplink.natTitle);
 		setText(ui.statusDevText, (s.clients || []).length + ' 台在线客户端');
 		setText(ui.statusUptimeText, '已运行 ' + formatUptime(s.uptime));
+
+		var haInst = (s.ha && Array.isArray(s.ha.instances) && s.ha.instances.length) ? s.ha.instances[0] : null;
+		if (haInst) {
+			var haState = haInst.state_name || 'UNKNOWN';
+			var haVipTxt = haInst.vipset && s.ha.vip ? (' · VIP ' + s.ha.vip) : '';
+			setText(ui.statusHaBadge, 'HA ' + haState + haVipTxt);
+			ui.statusHaBadge.className = 'mf-status-pill ' + (haState === 'MASTER' ? 'is-ok' : (haState === 'BACKUP' ? 'is-info' : 'is-warn'));
+			ui.statusHaSep.style.display = '';
+			ui.statusHaItem.style.display = '';
+		} else {
+			ui.statusHaSep.style.display = 'none';
+			ui.statusHaItem.style.display = 'none';
+		}
+
+		if (s.pon && (s.pon.ploam_state || s.pon.mode)) {
+			var ponMode = s.pon.mode ? String(s.pon.mode).toUpperCase() : 'PON';
+			var ponSt = s.pon.ploam_state || (s.pon.link_up ? 'UP' : 'DOWN');
+			setText(ui.statusPonBadge, ponMode + ' ' + ponSt);
+			ui.statusPonBadge.className = 'mf-status-pill ' + (s.pon.link_up ? 'is-ok' : 'is-warn');
+			ui.statusPonSep.style.display = '';
+			ui.statusPonItem.style.display = '';
+		} else {
+			ui.statusPonSep.style.display = 'none';
+			ui.statusPonItem.style.display = 'none';
+		}
 
 		if (errorText) {
 			setText(ui.errorEl, errorText);
@@ -3356,8 +3445,446 @@ function mount(root, api) {
 		ui.featuresWrap.style.display = '';
 
 		updateRadios(s.radios);
+		updateClusterAndSwitch(s);
 	}
 
+	function formatBpsCompact(bps) {
+		if (bps == null || !isFinite(bps) || bps < 0)
+			return '—';
+		if (bps >= 1e9)
+			return (bps / 1e9).toFixed(2) + ' Gbps';
+		if (bps >= 1e6)
+			return (bps / 1e6).toFixed(1) + ' Mbps';
+		if (bps >= 1e3)
+			return (bps / 1e3).toFixed(0) + ' Kbps';
+		return Math.round(bps) + ' bps';
+	}
+
+	var PORT_PEER_LS_KEY = 'maofan_port_peers_v1';
+	function loadPortPeers() {
+		try {
+			var raw = window.localStorage && window.localStorage.getItem(PORT_PEER_LS_KEY);
+			return raw ? JSON.parse(raw) : {};
+		} catch (e) {
+			return {};
+		}
+	}
+	function savePortPeer(key, val) {
+		try {
+			var map = loadPortPeers();
+			if (val) map[key] = val;
+			else delete map[key];
+			if (window.localStorage)
+				window.localStorage.setItem(PORT_PEER_LS_KEY, JSON.stringify(map));
+		} catch (e) {}
+	}
+
+	function defaultPortPeer(devKey, portName, peerPon, swPorts, detectedPeer) {
+		if (detectedPeer)
+			return detectedPeer;
+		if (portName === 'pon0')
+			return (peerPon && peerPon.olt_vendor) ? ('OLT ' + peerPon.olt_vendor) : 'OLT 光纤上联';
+		if (portName === 'lan1') {
+			var matchSw = (swPorts || []).find(function(sp) { return sp.detected_ip === devKey; });
+			return matchSw ? ('交换机 P' + matchSw.port_num) : '交换机 .99';
+		}
+		return '';
+	}
+
+	function renderTopologySvg(peers, sw, peerMap) {
+		var p0 = peers[0] || { ip: '192.168.1.97', hostname: 'PT1500-UNICOM', online: false, ports: [] };
+		var p1 = peers[1] || { ip: '192.168.1.98', hostname: 'PT1500-CMCC', online: false, ports: [] };
+		var p0Pon = p0.pon || {};
+		var p1Pon = p1.pon || {};
+		var p0Lan1 = (p0.ports || []).find(function(x) { return x.name === 'lan1'; }) || {};
+		var p1Lan1 = (p1.ports || []).find(function(x) { return x.name === 'lan1'; }) || {};
+		var p0PonPort = (p0.ports || []).find(function(x) { return x.name === 'pon0'; }) || {};
+		var p1PonPort = (p1.ports || []).find(function(x) { return x.name === 'pon0'; }) || {};
+		var swPorts = (sw && sw.ports) || [];
+
+		var svg = svgNode('svg', { viewBox: '0 0 1000 328', class: 'mf-topo-svg', role: 'img', 'aria-label': '全屋网络物理拓扑图' });
+
+		var defs = svgNode('defs', {});
+		var filt = svgNode('filter', { id: 'mfTopoShadow', x: '-6%', y: '-10%', width: '112%', height: '128%' });
+		filt.appendChild(svgNode('feDropShadow', { dx: '0', dy: '4', stdDeviation: '6', 'flood-color': '#0f172a', 'flood-opacity': '0.08' }));
+		defs.appendChild(filt);
+		svg.appendChild(defs);
+
+		function drawFiberIcon(parent, x, y, active) {
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 34, height: 34, rx: 10, class: 'mf-topo-ico-box ' + (active ? 'is-ok' : 'is-warn') }));
+			// Optical fiber cloud + core
+			g.appendChild(svgNode('path', {
+				d: 'M11 22h12a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 13 12.8 4.2 4.2 0 0 0 11 22z',
+				class: 'mf-topo-ico-stroke ' + (active ? 'is-ok' : 'is-warn')
+			}));
+			parent.appendChild(g);
+		}
+
+		function drawRouterIcon(parent, x, y, tone) {
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 42, height: 42, rx: 11, class: 'mf-topo-ico-box ' + tone }));
+			// Antennas
+			g.appendChild(svgNode('path', { d: 'M13 18V10M29 18V10', class: 'mf-topo-ico-stroke ' + tone }));
+			// Chassis
+			g.appendChild(svgNode('rect', { x: 8, y: 18, width: 26, height: 13, rx: 3.5, class: 'mf-topo-ico-stroke ' + tone }));
+			// Status LEDs
+			g.appendChild(svgNode('circle', { cx: 14, cy: 24.5, r: 1.7, class: 'mf-topo-ico-dot ' + tone }));
+			g.appendChild(svgNode('circle', { cx: 20, cy: 24.5, r: 1.7, class: 'mf-topo-ico-dot ' + tone }));
+			g.appendChild(svgNode('line', { x1: 25, y1: 24.5, x2: 30, y2: 24.5, class: 'mf-topo-ico-stroke ' + tone }));
+			parent.appendChild(g);
+		}
+
+		function drawSwitchIcon(parent, x, y, active) {
+			var tone = active ? 'is-ok' : 'is-warn';
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 42, height: 42, rx: 11, class: 'mf-topo-ico-box ' + tone }));
+			g.appendChild(svgNode('rect', { x: 7, y: 14, width: 28, height: 14, rx: 3, class: 'mf-topo-ico-stroke ' + tone }));
+			// 4 mini port squares inside switch icon
+			for (var k = 0; k < 4; k++) {
+				g.appendChild(svgNode('rect', { x: 10.5 + k * 5.5, y: 18.5, width: 3.5, height: 5, rx: 0.8, class: 'mf-topo-ico-dot ' + tone }));
+			}
+			parent.appendChild(g);
+		}
+
+		function addCurve(d, active, cls) {
+			svg.appendChild(svgNode('path', {
+				d: d,
+				class: 'mf-topo-edge ' + (active ? 'is-up' : 'is-down') + (cls ? (' ' + cls) : '')
+			}));
+		}
+		function addPortDot(x, y, active) {
+			svg.appendChild(svgNode('circle', { cx: x, cy: y, r: 4, class: 'mf-topo-pdot ' + (active ? 'is-up' : 'is-down') }));
+		}
+		function addEdgeTag(x, y, text, active) {
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
+			var w = Math.max(68, text.length * 7 + 18);
+			g.appendChild(svgNode('rect', { x: -w / 2, y: -11, width: w, height: 22, rx: 11, class: 'mf-topo-tag-bg ' + (active ? 'is-up' : 'is-down') }));
+			var t = svgNode('text', { x: 0, y: 3.5, 'text-anchor': 'middle', class: 'mf-topo-tag-txt' });
+			t.textContent = text;
+			g.appendChild(t);
+			svg.appendChild(g);
+		}
+
+		var swP0Idx = swPorts.findIndex(function(sp) { return sp.detected_ip === p0.ip; });
+		var swP1Idx = swPorts.findIndex(function(sp) { return sp.detected_ip === p1.ip; });
+		var swP0X = swP0Idx >= 0 ? (220 + 18 + swP0Idx * 88 + 40) : 405;
+		var swP1X = swP1Idx >= 0 ? (220 + 18 + swP1Idx * 88 + 40) : 595;
+		var swP0Tag = swP0Idx >= 0 ? ('LAN1 ↔ P' + swPorts[swP0Idx].port_num + ' · ' + (p0Lan1.speed_label || '2.5G')) : ('LAN1 · ' + (p0Lan1.speed_label || '2.5G'));
+		var swP1Tag = swP1Idx >= 0 ? ('LAN1 ↔ P' + swPorts[swP1Idx].port_num + ' · ' + (p1Lan1.speed_label || '2.5G')) : ('LAN1 · ' + (p1Lan1.speed_label || '2.5G'));
+
+		// Curved connection paths
+		addCurve('M 215 58 L 215 104', !!p0Pon.link_up, '');
+		addCurve('M 785 58 L 785 104', !!p1Pon.link_up, '');
+		addCurve('M 395 140 L 605 140', !!(p0.online && p1.online), 'is-vrrp');
+		addCurve('M 260 176 C 260 204, ' + swP0X + ' 188, ' + swP0X + ' 216', !!p0Lan1.up, '');
+		addCurve('M 740 176 C 740 204, ' + swP1X + ' 188, ' + swP1X + ' 216', !!p1Lan1.up, '');
+
+		// Tier 1: OLT Nodes
+		function drawOltCard(x, y, title, sub, state, active) {
+			var tone = active ? 'is-ok' : 'is-warn';
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')', filter: 'url(#mfTopoShadow)' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 310, height: 52, rx: 14, class: 'mf-topo-node ' + tone }));
+			drawFiberIcon(g, 10, 9, active);
+			var t1 = svgNode('text', { x: 54, y: 23, class: 'mf-topo-node-title' });
+			t1.textContent = title;
+			var t2 = svgNode('text', { x: 54, y: 40, class: 'mf-topo-node-sub' });
+			t2.textContent = sub;
+			g.appendChild(t1);
+			g.appendChild(t2);
+			var bw = 46;
+			g.appendChild(svgNode('rect', { x: 310 - bw - 12, y: 15, width: bw, height: 22, rx: 11, class: 'mf-topo-badge ' + tone }));
+			var tb = svgNode('text', { x: 310 - bw / 2 - 12, y: 29.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + tone });
+			tb.textContent = state || '—';
+			g.appendChild(tb);
+			svg.appendChild(g);
+		}
+		drawOltCard(60, 6, '联通 OLT · ' + (p0Pon.olt_vendor || 'HWTC'), 'XGPON 光纤 · ONU #' + (p0Pon.onu_id != null ? p0Pon.onu_id : '—'), p0Pon.ploam_state, !!p0Pon.link_up);
+		drawOltCard(630, 6, '移动 OLT · ' + (p1Pon.olt_vendor || 'ZTEG'), 'XGPON 光纤 · ONU #' + (p1Pon.onu_id != null ? p1Pon.onu_id : '—'), p1Pon.ploam_state, !!p1Pon.link_up);
+
+		// Tier 2: Router Cards
+		function drawRouterCard(x, y, title, sub, badge, tone) {
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')', filter: 'url(#mfTopoShadow)' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 360, height: 72, rx: 16, class: 'mf-topo-node ' + tone }));
+			g.appendChild(svgNode('rect', { x: 0, y: 14, width: 4, height: 44, rx: 2, class: 'mf-topo-accent ' + tone }));
+			drawRouterIcon(g, 14, 15, tone);
+			var t1 = svgNode('text', { x: 66, y: 31, class: 'mf-topo-node-title' });
+			t1.textContent = title;
+			var t2 = svgNode('text', { x: 66, y: 51, class: 'mf-topo-node-sub' });
+			t2.textContent = sub;
+			g.appendChild(t1);
+			g.appendChild(t2);
+			var bw = Math.max(58, badge.length * 7.5 + 16);
+			g.appendChild(svgNode('rect', { x: 360 - bw - 12, y: 14, width: bw, height: 22, rx: 11, class: 'mf-topo-badge ' + tone }));
+			var tb = svgNode('text', { x: 360 - bw / 2 - 12, y: 28.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + tone });
+			tb.textContent = badge;
+			g.appendChild(tb);
+			svg.appendChild(g);
+		}
+		var p0St = (p0.ha && p0.ha.state_name) || '—';
+		var p1St = (p1.ha && p1.ha.state_name) || '—';
+		var p0Sub = p0.ip + (p0.memory ? (' · 常驻 ' + (p0.memory.resident_kb / 1024).toFixed(0) + 'MB') : '') + (p0St === 'MASTER' ? ' · VIP .1' : '');
+		var p1Sub = p1.ip + (p1.memory ? (' · 常驻 ' + (p1.memory.resident_kb / 1024).toFixed(0) + 'MB') : '') + (p1St === 'MASTER' ? ' · VIP .1' : '');
+		drawRouterCard(35, 104, '#1 主光猫 · ' + (p0.hostname || 'PT1500-UNICOM'), p0Sub, p0St, p0St === 'MASTER' ? 'is-ok' : 'is-info');
+		drawRouterCard(605, 104, '#2 备光猫 · ' + (p1.hostname || 'PT1500-CMCC'), p1Sub, p1St, p1St === 'MASTER' ? 'is-ok' : 'is-info');
+
+		// Tier 3: Switch Chassis Card with 6 visual ports
+		var swInfo = (sw && sw.info) || {};
+		var swTone = (sw && sw.online) ? 'is-ok' : 'is-warn';
+		var swG = svgNode('g', { transform: 'translate(220, 216)', filter: 'url(#mfTopoShadow)' });
+		swG.appendChild(svgNode('rect', { x: 0, y: 0, width: 560, height: 104, rx: 16, class: 'mf-topo-node ' + swTone }));
+		swG.appendChild(svgNode('rect', { x: 0, y: 14, width: 4, height: 76, rx: 2, class: 'mf-topo-accent ' + swTone }));
+		drawSwitchIcon(swG, 14, 12, !!(sw && sw.online));
+		var swT1 = svgNode('text', { x: 66, y: 29, class: 'mf-topo-node-title' });
+		swT1.textContent = '核心交换机 · ' + (swInfo.hw_ver || 'SWGT024 V2.0');
+		var swT2 = svgNode('text', { x: 66, y: 47, class: 'mf-topo-node-sub' });
+		swT2.textContent = (swInfo.ip_address || '192.168.1.99') + ' · 4×2.5G RJ45 + 2×10G SFP+';
+		swG.appendChild(swT1);
+		swG.appendChild(swT2);
+		swG.appendChild(svgNode('rect', { x: 496, y: 14, width: 50, height: 22, rx: 11, class: 'mf-topo-badge ' + swTone }));
+		var swB = svgNode('text', { x: 521, y: 28.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + swTone });
+		swB.textContent = (sw && sw.online) ? '在线' : '离线';
+		swG.appendChild(swB);
+
+		// 6 visual port sockets inside Switch Chassis
+		swPorts.slice(0, 6).forEach(function(sp, i) {
+			var px = 18 + i * 88;
+			var pKey = 'sw99:P' + sp.port_num;
+			var customLbl = peerMap[pKey] || sp.detected_peer || '';
+			var cls = !sp.enabled ? 'is-off' : (sp.up ? 'is-ok' : 'is-down');
+			swG.appendChild(svgNode('rect', { x: px, y: 60, width: 80, height: 34, rx: 7, class: 'mf-topo-swp ' + cls }));
+			// RJ45 / SFP mini notch
+			swG.appendChild(svgNode('rect', { x: px + 6, y: 66, width: 12, height: 9, rx: 2, class: 'mf-topo-sw-jack ' + cls }));
+			var pt1 = svgNode('text', { x: px + 23, y: 74, class: 'mf-topo-swp-txt' });
+			pt1.textContent = 'P' + sp.port_num + ' ' + (sp.up ? sp.speed_label : (sp.enabled ? '断' : '禁'));
+			var pt2 = svgNode('text', { x: px + 40, y: 87, 'text-anchor': 'middle', class: 'mf-topo-swp-sub' });
+			pt2.textContent = customLbl ? customLbl.slice(0, 6) : (sp.is_sfp ? 'SFP+' : 'RJ45');
+			swG.appendChild(pt1);
+			swG.appendChild(pt2);
+		});
+		svg.appendChild(swG);
+
+		// Connection dots & labels
+		addPortDot(215, 58, !!p0Pon.link_up);
+		addPortDot(215, 104, !!p0Pon.link_up);
+		addPortDot(785, 58, !!p1Pon.link_up);
+		addPortDot(785, 104, !!p1Pon.link_up);
+		addPortDot(260, 176, !!p0Lan1.up);
+		addPortDot(swP0X, 216, !!p0Lan1.up);
+		addPortDot(740, 176, !!p1Lan1.up);
+		addPortDot(swP1X, 216, !!p1Lan1.up);
+
+		var p0PonRate = p0PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p0PonPort.rx_bps)) : (p0PonPort.speed_label || 'XGPON');
+		var p1PonRate = p1PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p1PonPort.rx_bps)) : (p1PonPort.speed_label || 'XGPON');
+		addEdgeTag(215, 81, 'PON ' + p0PonRate, !!p0Pon.link_up);
+		addEdgeTag(785, 81, 'PON ' + p1PonRate, !!p1Pon.link_up);
+		addEdgeTag(500, 140, 'VRRP ' + (p1.rtt_ms != null ? (p1.rtt_ms.toFixed(1) + 'ms') : '心跳'), !!(p0.online && p1.online));
+		addEdgeTag(Math.round((260 + swP0X) / 2), 196, swP0Tag, !!p0Lan1.up);
+		addEdgeTag(Math.round((740 + swP1X) / 2), 196, swP1Tag, !!p1Lan1.up);
+
+		return svg;
+	}
+	function updateClusterAndSwitch(s) {
+		var hasHaOrPon = !!(s.ha || s.pon || (s.mwan3 && Array.isArray(s.mwan3.interfaces) && s.mwan3.interfaces.length));
+		var hasSwitch = !!(s.switch_panel && (s.switch_panel.url || (s.switch_panel.ports && s.switch_panel.ports.length)));
+		var peerPortGroups = (s.ha && Array.isArray(s.ha.peers))
+			? s.ha.peers.filter(function(p) { return Array.isArray(p.ports) && p.ports.length; })
+			: [];
+		var hasAnyPortsCard = hasSwitch || peerPortGroups.length > 0;
+		ui.rowCluster.style.display = (hasHaOrPon || hasAnyPortsCard) ? '' : 'none';
+
+		if (!hasHaOrPon) {
+			ui.haCard.style.display = 'none';
+		} else {
+			ui.haCard.style.display = '';
+			var ha = s.ha || {};
+			var inst = (Array.isArray(ha.instances) && ha.instances.length) ? ha.instances[0] : null;
+			if (inst) {
+				var stName = inst.state_name || 'UNKNOWN';
+				setText(ui.haRolePill, stName + (inst.vipset ? ' · 持有 VIP ' + (ha.vip || '') : ' · 待机'));
+				ui.haRolePill.className = 'mf-badge ' + (stName === 'MASTER' ? 'ok' : (stName === 'BACKUP' ? 'info' : 'warn'));
+			} else if (s.pon) {
+				setText(ui.haRolePill, (s.pon.mode ? String(s.pon.mode).toUpperCase() : 'PON') + ' ' + (s.pon.ploam_state || ''));
+				ui.haRolePill.className = 'mf-badge ' + (s.pon.link_up ? 'ok' : 'warn');
+			} else {
+				setText(ui.haRolePill, '多线网关');
+				ui.haRolePill.className = 'mf-badge muted';
+			}
+
+			var cols = [];
+			if (inst || (Array.isArray(ha.peers) && ha.peers.length)) {
+				var vrrpMeta = [];
+				if (inst) {
+					vrrpMeta.push((inst.iname || 'VI_LAN') + ' · VRID ' + (inst.vrid != null ? inst.vrid : '51'));
+					if (inst.effective_priority != null)
+						vrrpMeta.push('权重 ' + inst.effective_priority);
+				}
+				var col1Head = add(el('div', 'mf-ha-subhead'), [
+					el('span', 'mf-ha-subtitle', '双机 VRRP 热备'),
+					el('span', 'mf-note', vrrpMeta.join(' · '))
+				]);
+				var col1Items = [col1Head];
+				if (Array.isArray(ha.peers) && ha.peers.length) {
+					var peerNodes = ha.peers.map(function(p, idx) {
+						var roleLabel = idx === 0 ? '#1 主光猫' : (idx === 1 ? '#2 备光猫' : ('节点 ' + (idx + 1)));
+						var badgeTxt = p.is_self ? '本机' : (p.online ? (p.rtt_ms != null ? p.rtt_ms.toFixed(1) + 'ms' : '在线') : '离线');
+						var link = el('a', 'mf-ha-peer-link', '管理 ↗');
+						link.href = 'http://' + p.ip;
+						link.target = '_blank';
+						link.rel = 'noreferrer';
+						var stateStr = (p.ha && p.ha.state_name) ? p.ha.state_name : (p.online ? '在线' : '离线');
+						var memStr = (p.memory && p.memory.resident_kb != null) ? ((p.memory.resident_kb / 1024).toFixed(0) + 'MB') : '';
+						var subStr = p.ip + (memStr ? (' · ' + memStr) : '') + ' · ' + badgeTxt;
+						return add(el('div', 'mf-ha-peer-card ' + (stateStr === 'MASTER' ? 'is-master' : (p.online ? 'is-online' : 'is-offline'))), [
+							add(el('div', 'mf-ha-peer-top'), [
+								add(el('span', 'mf-ha-peer-left'), [
+									el('i', 'mf-dot ' + (p.online ? 'is-up' : 'is-down')),
+									el('strong', 'mf-ha-peer-name', roleLabel)
+								]),
+								el('span', 'mf-ha-peer-badge ' + (stateStr === 'MASTER' ? 'is-ok' : (p.online ? 'is-self' : 'is-down')), stateStr)
+							]),
+							add(el('div', 'mf-ha-peer-bot'), [
+								el('span', 'mf-note', subStr),
+								link
+							])
+						]);
+					});
+					col1Items.push(add(el('div', 'mf-ha-peers-2col'), peerNodes));
+				}
+				cols.push(add(el('div', 'mf-ha-col'), col1Items));
+			}
+
+			if (s.mwan3 && Array.isArray(s.mwan3.interfaces) && s.mwan3.interfaces.length) {
+				var mwanItems = s.mwan3.interfaces.map(function(mi) {
+					var cls = mi.up ? 'is-up' : 'is-down';
+					var line1 = mi.up ? ('在线 ' + formatUptime(mi.online)) : '离线';
+					var line2Parts = [];
+					if (mi.score != null) line2Parts.push('评分 ' + mi.score);
+					if (mi.track_total > 0) line2Parts.push('探测 ' + mi.track_up + '/' + mi.track_total);
+					return add(el('div', 'mf-mwan-item ' + cls), [
+						add(el('div', 'mf-mwan-top'), [
+							add(el('span', 'mf-ha-peer-left'), [
+								el('i', 'mf-dot ' + cls),
+								el('strong', '', mi.name)
+							]),
+							el('span', 'mf-ha-peer-badge ' + (mi.up ? 'is-ok' : 'is-down'), mi.up ? '在线' : '离线')
+						]),
+						el('div', 'mf-note', line1 + (line2Parts.length ? (' · ' + line2Parts.join(' · ')) : ''))
+					]);
+				});
+				cols.push(add(el('div', 'mf-ha-col'), [
+					add(el('div', 'mf-ha-subhead'), [
+						el('span', 'mf-ha-subtitle', 'MWAN3 多线策略'),
+						el('span', 'mf-note', s.mwan3.interfaces.length + ' 条追踪链路')
+					]),
+					add(el('div', 'mf-mwan-grid'), mwanItems)
+				]));
+			}
+
+			ui.haBody.replaceChildren.apply(ui.haBody, cols);
+		}
+
+		if (!hasAnyPortsCard) {
+			ui.switchCard.style.display = 'none';
+		} else {
+			ui.switchCard.style.display = '';
+			var sw = s.switch_panel || {};
+			var swInfo = sw.info || {};
+			var peerMap = loadPortPeers();
+			setText(ui.switchModelPill, (peerPortGroups.length + (hasSwitch ? 1 : 0)) + ' 台设备');
+			setText(ui.switchOnlinePill, hasSwitch ? (sw.online ? '交换机在线' : '交换机离线') : '路由器端口');
+			ui.switchOnlinePill.className = 'mf-badge ' + (hasSwitch ? (sw.online ? 'ok' : 'warn') : 'info');
+			if (sw.url) {
+				ui.switchOpenLink.href = sw.url;
+				ui.switchOpenLink.style.display = '';
+			} else {
+				ui.switchOpenLink.style.display = 'none';
+			}
+
+			ui.topoSvgWrap.replaceChildren(renderTopologySvg((s.ha && s.ha.peers) || [], sw, peerMap));
+
+			var groups = [];
+			function makePortRow(devKey, portId, portTitle, typeLabel, speedLabel, up, disabled, rxBps, txBps, rxBytes, txBytes, peerPon, detectedPeer) {
+				var pKey = devKey + ':' + portId;
+				var peerText = peerMap[pKey] || defaultPortPeer(devKey, portId, peerPon, sw.ports, detectedPeer);
+				var stateCls = disabled ? 'is-disabled' : (up ? 'is-up' : 'is-down');
+				var rateTxt = up
+					? ('↓ ' + formatBpsCompact(rxBps) + '  ↑ ' + formatBpsCompact(txBps))
+					: (disabled ? '已禁用' : '未连接');
+				var totalTxt = (rxBytes != null && txBytes != null)
+					? ('收 ' + core.bytes(rxBytes) + ' · 发 ' + core.bytes(txBytes))
+					: '';
+
+				var peerBtn = el('button', 'mf-port-peer-btn' + (peerText ? ' has-peer' : ''), peerText ? ('→ ' + peerText) : '+ 标注连接');
+				peerBtn.type = 'button';
+				peerBtn.title = '点击标注该端口连接的设备';
+				peerBtn.onclick = function() {
+					var next = window.prompt('输入 ' + portTitle + ' 连接的设备名称（留空清除）：', peerText || '');
+					if (next !== null) {
+						savePortPeer(pKey, next.trim());
+						if (latest) updateView(latest);
+					}
+				};
+
+				var showFoot = up || (rxBytes > 0 || txBytes > 0);
+				return add(el('div', 'mf-topo-port-row ' + stateCls + (showFoot ? '' : ' is-compact')), [
+					add(el('div', 'mf-sw-port-head'), [
+						add(el('span', 'mf-sw-port-id'), [
+							el('i', 'mf-dot ' + (up ? 'is-up' : 'is-down')),
+							el('strong', '', portTitle),
+							el('span', 'mf-sw-type', typeLabel),
+							peerBtn
+						]),
+						el('span', 'mf-sw-speed ' + stateCls, speedLabel || '—')
+					]),
+					showFoot ? add(el('div', 'mf-topo-port-foot'), [
+						el('span', 'mf-sw-rate', rateTxt),
+						el('span', 'mf-note', totalTxt)
+					]) : null
+				]);
+			}
+
+			peerPortGroups.forEach(function(p, idx) {
+				var roleName = idx === 0 ? '#1 主光猫' : (idx === 1 ? '#2 备光猫' : ('节点 ' + (idx + 1)));
+				var gTitle = roleName + ' (' + p.ip + ')';
+				var rows = p.ports.map(function(pt) {
+					var tLabel = pt.type === 'pon' ? 'PON' : 'RJ45';
+					return makePortRow(p.ip, pt.name, pt.label || pt.name, tLabel, pt.speed_label, !!pt.up, false, pt.rx_bps, pt.tx_bps, pt.rx_bytes, pt.tx_bytes, p.pon);
+				});
+				groups.push(add(el('div', 'mf-dev-ports-col'), [
+					add(el('div', 'mf-dev-ports-head'), [
+						el('span', 'mf-ha-subtitle', gTitle),
+						el('span', 'mf-ha-peer-badge ' + (p.ha && p.ha.state_name === 'MASTER' ? 'is-ok' : 'is-self'), (p.ha && p.ha.state_name) ? p.ha.state_name : (p.online ? '在线' : '离线'))
+					]),
+					add(el('div', 'mf-dev-ports-list'), rows)
+				]));
+			});
+
+			if (hasSwitch) {
+				var swTitle = '交换机 (' + (swInfo.ip_address || '192.168.1.99') + ')';
+				var swRows = (sw.ports || []).map(function(p) {
+					var typeLabel = p.is_sfp ? 'SFP+' : 'RJ45';
+					var portTitle = p.name ? (p.name + ' (P' + p.port_num + ')') : ('Port ' + p.port_num);
+					return makePortRow('sw99', 'P' + p.port_num, portTitle, typeLabel, p.speed_label, !!p.up, !p.enabled, p.rx_bps, p.tx_bps, p.rx_bytes, p.tx_bytes, null, p.detected_peer);
+				});
+				groups.push(add(el('div', 'mf-dev-ports-col'), [
+					add(el('div', 'mf-dev-ports-head'), [
+						el('span', 'mf-ha-subtitle', swTitle),
+						el('span', 'mf-ha-peer-badge ' + (sw.online ? 'is-ok' : 'is-down'), sw.online ? '在线' : '离线')
+					]),
+					add(el('div', 'mf-dev-ports-list'), swRows)
+				]));
+			}
+
+			ui.switchPortsGrid.replaceChildren.apply(ui.switchPortsGrid, groups);
+			var footParts = [];
+			if (swInfo.hw_ver) footParts.push('交换机 ' + swInfo.hw_ver);
+			if (swInfo.sw_ver) footParts.push('固件 ' + swInfo.sw_ver);
+			if (swInfo.mac_address) footParts.push('MAC ' + swInfo.mac_address);
+			footParts.push('点击端口上的「+ 标注连接」可自定义连接设备名');
+			setText(ui.switchFootNote, footParts.join(' · '));
+		}
+	}
 	function schedule(ms) {
 		clearTimeout(timer);
 		if (!stopped)
