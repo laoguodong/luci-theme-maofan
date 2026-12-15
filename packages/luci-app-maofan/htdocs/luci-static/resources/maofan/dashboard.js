@@ -873,7 +873,7 @@ function mount(root, api) {
 
 	var css = document.createElement('link');
 	css.rel = 'stylesheet';
-	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-20';
+	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-21';
 	document.head.appendChild(css);
 	root.classList.add('mf-dashboard');
 
@@ -3685,7 +3685,7 @@ function mount(root, api) {
 		return svg;
 	}
 	function updateClusterAndSwitch(s) {
-		var hasHaOrPon = !!(s.ha || s.pon || (s.mwan3 && Array.isArray(s.mwan3.interfaces) && s.mwan3.interfaces.length));
+		var hasHaOrPon = !!(s.ha || s.pon || (s.mwan3 && Array.isArray(s.mwan3.interfaces) && s.mwan3.interfaces.length) || s.qos_audit);
 		var hasSwitch = !!(s.switch_panel && (s.switch_panel.url || (s.switch_panel.ports && s.switch_panel.ports.length)));
 		var peerPortGroups = (s.ha && Array.isArray(s.ha.peers))
 			? s.ha.peers.filter(function(p) { return Array.isArray(p.ports) && p.ports.length; })
@@ -3778,6 +3778,39 @@ function mount(root, api) {
 						el('span', 'mf-note', s.mwan3.interfaces.length + ' 条追踪链路')
 					]),
 					add(el('div', 'mf-mwan-grid'), mwanItems)
+				]));
+			}
+
+			if (s.qos_audit) {
+				var qa = s.qos_audit;
+				var qaTags = [
+					el('span', 'mf-ha-peer-badge ' + (qa.global_enabled ? 'is-ok' : 'is-off'), '硬件流控 ' + (qa.global_enabled ? '开' : '关')),
+					el('span', 'mf-ha-peer-badge ' + (qa.dpi_enabled ? 'is-ok' : 'is-off'), 'DPI 分类 ' + (qa.dpi_enabled ? '开' : '关')),
+					el('span', 'mf-ha-peer-badge ' + (qa.dos_enabled ? 'is-ok' : 'is-off'), 'ASIC DoS ' + (qa.dos_enabled ? '开' : '关')),
+					el('span', 'mf-ha-peer-badge ' + (qa.audit_enabled ? 'is-info' : 'is-off'), '流量审计 ' + (qa.audit_enabled ? '开' : '关'))
+				];
+				var qaStats = [];
+				if (qa.kmod_loaded) {
+					qaStats.push('规则 ' + qa.dom_rules + ' / ' + qa.apps_count + ' 应用');
+					qaStats.push('追踪流 ' + qa.flows_tracked);
+					qaStats.push('审计 ' + qa.audit_events);
+					var hitSum = (qa.bt_hits || 0) + (qa.elephant_hits || 0) + (qa.pps_guard_hits || 0) + (qa.blocked_flows || 0);
+					if (hitSum > 0) qaStats.push('策略命中 ' + hitSum);
+				}
+				var qosUrl = (typeof L !== 'undefined' && L.url) ? L.url('admin/network/rtl9617c_qos_v2') : '/cgi-bin/luci/admin/network/rtl9617c_qos_v2';
+				var auditUrl = (typeof L !== 'undefined' && L.url) ? L.url('admin/network/rtl9617c_audit') : '/cgi-bin/luci/admin/network/rtl9617c_audit';
+				cols.push(add(el('div', 'mf-qos-strip'), [
+					add(el('div', 'mf-qos-strip-left'), [
+						el('span', 'mf-ha-subtitle', '流控与安全审计'),
+						add(el('div', 'mf-qos-tags'), qaTags)
+					]),
+					add(el('div', 'mf-qos-strip-right'), [
+						qaStats.length ? el('span', 'mf-note', qaStats.join(' · ')) : null,
+						add(el('div', 'mf-qos-links'), [
+							el('a', { class: 'mf-ha-open', href: qosUrl }, '流控面板 ↗'),
+							el('a', { class: 'mf-ha-open', href: auditUrl }, '审计日志 ↗')
+						])
+					])
 				]));
 			}
 

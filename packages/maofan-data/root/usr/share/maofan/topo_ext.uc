@@ -581,3 +581,45 @@ export function fetch_switch(switch_url, prev_switch, now, ha_peers) {
 		ports
 	};
 };
+
+export function read_qos_audit(cfg) {
+	let global_en = false, dos_en = false, dpi_en = false, audit_en = false;
+	if (cfg) {
+		try {
+			cfg.load('rtl9617c_qos_v2');
+			global_en = cfg.get('rtl9617c_qos_v2', 'global', 'enabled') == '1';
+			dos_en = cfg.get('rtl9617c_qos_v2', 'global', 'dos_enabled') == '1';
+			dpi_en = cfg.get('rtl9617c_qos_v2', 'dpi', 'enabled') == '1';
+			audit_en = cfg.get('rtl9617c_qos_v2', 'audit', 'enabled') == '1';
+		} catch (e) {}
+	}
+	let raw = fs.readfile('/proc/rtl9617c_dpi/status');
+	let kmod_loaded = raw != null;
+	if (!kmod_loaded && !global_en && !dos_en && !dpi_en && !audit_en)
+		return null;
+	let st = {};
+	if (raw) {
+		for (let line in split(raw, '\n')) {
+			let m = match(trim(line), /^([a-zA-Z0-9_]+)=(.+)$/);
+			if (m)
+				st[m[1]] = +m[2];
+		}
+	}
+	return {
+		global_enabled: global_en,
+		dos_enabled: dos_en,
+		dpi_enabled: dpi_en || st.enabled == 1,
+		audit_enabled: audit_en || st.audit_enabled == 1,
+		kmod_loaded,
+		dom_rules: st.dom_rules ?? 0,
+		sig_rules: st.sig_rules ?? 0,
+		apps_count: st.apps_count ?? 0,
+		flows_tracked: st.flows_tracked ?? 0,
+		flows_classified: st.flows_classified ?? 0,
+		audit_events: st.audit_events ?? 0,
+		bt_hits: st.bt_hits ?? 0,
+		elephant_hits: st.elephant_hits ?? 0,
+		pps_guard_hits: st.pps_guard_hits ?? 0,
+		blocked_flows: st.blocked_flows ?? 0
+	};
+};

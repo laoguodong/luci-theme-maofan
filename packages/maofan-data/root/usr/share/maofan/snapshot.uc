@@ -5,7 +5,7 @@ import { cursor } from 'uci';
 import { discover_wans, strip_vlan } from './wan.uc';
 import { query_wireless } from './wifi.uc';
 import { canon_ip } from './iputil.uc';
-import { read_keepalived, read_pon, read_mwan3, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch } from './topo_ext.uc';
+import { read_keepalived, read_pon, read_mwan3, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch, read_qos_audit } from './topo_ext.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const bus = connect();
@@ -1320,6 +1320,7 @@ let ha = (ha_local || length(ext_data?.ha_peers ?? []) > 0) ? {
 	peers: ext_data?.ha_peers ?? []
 } : null;
 let switch_panel = ext_data?.switch_panel ?? null;
+let qos_audit = read_qos_audit(cfg);
 
 let response = {
 	time: now,
@@ -1403,6 +1404,7 @@ let response = {
 	pon,
 	mwan3,
 	switch_panel,
+	qos_audit,
 	nat,
 	nat_running: fs.access('/tmp/maofan-nat.lock'),
 	update: {

@@ -5298,6 +5298,35 @@ html[data-darkmode="true"] .mf-sort-menu {
 	gap: 8px;
 }
 
+.mf-qos-strip {
+	grid-column: 1 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 16px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: var(--mf-card-subtle);
+	border: 1px solid var(--mf-border);
+}
+
+.mf-qos-strip-left,
+.mf-qos-strip-right {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+}
+
+.mf-qos-tags,
+.mf-qos-links {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
 .mf-topo-svg-wrap {
 	width: 100%;
 	overflow-x: auto;
