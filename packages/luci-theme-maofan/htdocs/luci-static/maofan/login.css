@@ -235,9 +235,9 @@ html[data-darkmode="true"] .mf-login-body.has-photo .mf-login-scrim {
 }
 
 .mf-login-brand-name {
-	font-size: 26px;
+	font-size: 22px;
 	font-weight: 800;
-	letter-spacing: -0.65px;
+	letter-spacing: -0.45px;
 	color: var(--mf-ink);
 	line-height: 1.12;
 	overflow: hidden;
@@ -577,7 +577,7 @@ html[data-darkmode="true"] .mf-login-cat {
 		border-radius: 20px;
 	}
 	.mf-login-brand-name {
-		font-size: 23px;
+		font-size: 20px;
 	}
 	.mf-login-bar {
 		left: 14px;

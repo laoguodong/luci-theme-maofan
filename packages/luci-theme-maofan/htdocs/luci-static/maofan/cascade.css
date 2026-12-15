@@ -134,9 +134,9 @@ header .brand:hover {
 }
 
 .mf-brand-name {
-	font-size: 24px;
+	font-size: 18px;
 	font-weight: 800;
-	letter-spacing: -0.6px;
+	letter-spacing: -0.35px;
 	color: var(--mf-ink);
 	white-space: nowrap;
 	overflow: hidden;
@@ -1577,7 +1577,7 @@ html[data-darkmode="true"] .ifacebox .ifacebox-head[style] {
 		padding-right: 25px;
 	}
 	.mf-brand-name {
-		font-size: 20px;
+		font-size: 17px;
 	}
 	.mf-brand-pill {
 		top: -6px;
