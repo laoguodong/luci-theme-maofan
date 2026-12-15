@@ -496,10 +496,39 @@ function read_ip_neigh_macs() {
 	return mac_to_ip;
 }
 
+export function read_qos_device_aliases(cfg) {
+	let by_mac = {};
+	let by_ip = {};
+	try {
+		let cur = cfg;
+		if (!cur) {
+			let uci_mod = require('uci');
+			cur = uci_mod ? uci_mod.cursor() : null;
+		}
+		if (cur) {
+			cur.load('rtl9617c_qos_v2');
+			for (let sec in ['host', 'audit_device']) {
+				cur.foreach('rtl9617c_qos_v2', sec, (s) => {
+					let nm = trim('' + (s?.name ?? ''));
+					if (!length(nm))
+						return;
+					let mac = lc(trim('' + (s?.mac ?? '')));
+					let ip = trim('' + (s?.ip ?? ''));
+					if (length(mac) == 17)
+						by_mac[mac] = nm;
+					if (length(ip))
+						by_ip[ip] = nm;
+				});
+			}
+		}
+	} catch (e) {}
+	return { by_mac, by_ip };
+}
+
 function read_lan_ap_meta() {
 	let ap_by_mac = {};
 	let host_by_mac = {};
-	let alias_by_mac = {};
+	let alias_by_mac = read_qos_device_aliases(null).by_mac;
 	try {
 		let uci_mod = require('uci');
 		let cur = uci_mod ? uci_mod.cursor() : null;
@@ -513,13 +542,6 @@ function read_lan_ap_meta() {
 						static_ip: trim('' + (s?.ip ?? ''))
 					};
 				}
-			});
-			cur.load('rtl9617c_qos_v2');
-			cur.foreach('rtl9617c_qos_v2', 'audit_device', (s) => {
-				let mac = lc(trim('' + (s?.mac ?? '')));
-				let nm = trim('' + (s?.name ?? ''));
-				if (length(mac) == 17 && length(nm))
-					alias_by_mac[mac] = nm;
 			});
 		}
 	} catch (e) {}
@@ -877,8 +899,9 @@ function build_audit_visual_cache(cfg, audit_events) {
 	if (type(cached) == 'object' && cached.v == 2 && cached.audit_events == audit_events && (now - (cached.ts ?? 0)) < 6)
 		return cached;
 
-	let alias_by_mac = {};
-	let alias_by_ip = {};
+	let aliases = read_qos_device_aliases(cfg);
+	let alias_by_mac = aliases.by_mac;
+	let alias_by_ip = aliases.by_ip;
 	let host_by_mac = {};
 	let host_by_ip = {};
 	try {
@@ -888,18 +911,6 @@ function build_audit_visual_cache(cfg, audit_events) {
 			cur = uci_mod ? uci_mod.cursor() : null;
 		}
 		if (cur) {
-			cur.load('rtl9617c_qos_v2');
-			cur.foreach('rtl9617c_qos_v2', 'audit_device', (s) => {
-				let nm = trim('' + (s?.name ?? ''));
-				if (!length(nm))
-					return;
-				let mac = lc(trim('' + (s?.mac ?? '')));
-				let ip = trim('' + (s?.ip ?? ''));
-				if (length(mac) == 17)
-					alias_by_mac[mac] = nm;
-				if (length(ip))
-					alias_by_ip[ip] = nm;
-			});
 			cur.load('dhcp');
 			cur.foreach('dhcp', 'host', (s) => {
 				let nm = trim('' + (s?.name ?? ''));

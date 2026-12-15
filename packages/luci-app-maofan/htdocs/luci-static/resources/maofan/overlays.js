@@ -2380,7 +2380,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 		if (editOpen && currentData) {
 			var c = currentData.client;
 			editNameInput.value = c.custom_name || '';
-			editNameInput.placeholder = '输入名称（留空恢复：' + (c.hostname || c.mac) + '）';
+			editNameInput.placeholder = '输入名称（留空恢复：' + (c.qos_name || c.hostname || c.mac) + '）';
 			editAccessSelect.value = c.custom_access || 'auto';
 			selectedIcon = c.icon || 'auto';
 			updateIconPickerSelection();
@@ -2786,9 +2786,14 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 			ipv6Row.style.display = 'none';
 		}
 		setText(allocVal, c.dhcp_static ? 'DHCP 静态绑定' : (c.dhcp_expires != null ? 'DHCP 动态分配' : '静态地址 / 未知'));
-		if (c.custom_name && c.hostname && c.hostname !== c.custom_name) {
+		var origParts = [];
+		if (c.custom_name && c.qos_name && c.qos_name !== c.custom_name && c.qos_name !== c.name)
+			origParts.push('流控别名: ' + c.qos_name);
+		if (c.hostname && c.hostname !== c.mac && c.hostname !== c.name)
+			origParts.push(c.hostname);
+		if (origParts.length) {
 			origHostRow.style.display = '';
-			setText(origHostVal, c.hostname);
+			setText(origHostVal, origParts.join(' · '));
 		} else {
 			origHostRow.style.display = 'none';
 		}

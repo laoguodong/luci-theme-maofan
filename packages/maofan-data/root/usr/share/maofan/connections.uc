@@ -4,6 +4,7 @@ import { connect } from 'ubus';
 import { cursor } from 'uci';
 import { collect_router_ips } from './wan.uc';
 import { canon_ip, format_display_ip } from './iputil.uc';
+import { read_qos_device_aliases } from './topo_ext.uc';
 import {
 	WELL_KNOWN_IPS,
 	parse_rate_state_tsv,
@@ -86,6 +87,15 @@ cfg.foreach('maofan', 'device', (s) => {
 		};
 	}
 });
+
+let qos_aliases = read_qos_device_aliases(cfg);
+function resolve_ip_map_name(lmac, ip, fallback) {
+	return custom_by_mac[lmac]?.name
+		?? qos_aliases.by_mac[lmac]
+		?? (ip ? qos_aliases.by_ip[ip] : null)
+		?? fallback
+		?? lmac;
+}
 
 let canon_cache = {};
 let disp_cache = {};
@@ -221,7 +231,7 @@ for (let lease in (leases?.dhcp_leases ?? [])) {
 		ip_map[k] = {
 			ip: lease.ipaddr,
 			mac: lmac,
-			name: cust?.name ?? lease.hostname ?? lmac,
+			name: resolve_ip_map_name(lmac, lease.ipaddr, lease.hostname),
 			icon: cust?.icon ?? null,
 			is_client: true
 		};
@@ -255,7 +265,7 @@ for (let line in split(command('ip neigh show 2>/dev/null'), '\n')) {
 	if (length(k) && !router_ips[k] && !ip_map[k]) {
 		let cust = custom_by_mac[lmac];
 		let hint_name = hints[lmac]?.name ?? hints[uc(lmac)]?.name ?? null;
-		ip_map[k] = { ip: fast_disp(ip), mac: lmac, name: cust?.name ?? hint_name ?? lmac, icon: cust?.icon ?? null, is_client: true };
+		ip_map[k] = { ip: fast_disp(ip), mac: lmac, name: resolve_ip_map_name(lmac, ip, hint_name), icon: cust?.icon ?? null, is_client: true };
 	}
 }
 
@@ -265,18 +275,19 @@ for (let mac, v in hints) {
 	if (router_macs[lmac])
 		continue;
 	let cust = custom_by_mac[lmac];
-	let label = cust?.name ?? v?.name ?? lmac;
+	let label = resolve_ip_map_name(lmac, null, v?.name);
 	let ic = cust?.icon ?? null;
 	for (let ip in (v?.ipaddrs ?? [])) {
 		let k = fast_canon(ip);
 		if (!length(k) || router_ips[k])
 			continue;
 		let is_lan = verified_client_macs[lmac] || is_in_lan_subnet(ip);
+		let ip_label = resolve_ip_map_name(lmac, ip, v?.name);
 		if (!ip_map[k]) {
 			if (is_lan)
-				ip_map[k] = { ip: fast_disp(ip), mac: lmac, name: label, icon: ic, is_client: true };
+				ip_map[k] = { ip: fast_disp(ip), mac: lmac, name: ip_label, icon: ic, is_client: true };
 		} else if (!ip_map[k].name || ip_map[k].name == lmac) {
-			ip_map[k].name = label;
+			ip_map[k].name = ip_label;
 		}
 	}
 	for (let ip6 in (v?.ip6addrs ?? [])) {
@@ -328,6 +339,12 @@ if (want_graph) {
 				hosts_map[hk] = hname;
 		}
 	} catch (e) {}
+
+	for (let qip, qnm in qos_aliases.by_ip) {
+		let qk = fast_canon(qip);
+		if (length(qk) && !router_ips[qk] && !hosts_map[qk])
+			hosts_map[qk] = qnm;
+	}
 
 	try {
 		let up = fs.readfile('/proc/uptime');

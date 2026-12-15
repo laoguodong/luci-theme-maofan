@@ -143,33 +143,33 @@ function formatLastSeen(ts, nowSec) {
 
 function guessDeviceIcon(name) {
 	var s = String(name || '').toLowerCase();
-	if (/tv|appletv|mitv|sony|lg|bravia|roku|firetv|chromecast/.test(s))
+	if (/tv|appletv|mitv|sony|lg|bravia|roku|firetv|chromecast|电视|投影/.test(s))
 		return 'tv';
-	if (/ps5|ps4|playstation|xbox|switch|nintendo|steamdeck/.test(s))
+	if (/ps5|ps4|playstation|xbox|switch|nintendo|steamdeck|游戏机/.test(s))
 		return 'game';
-	if (/camera|ipc|ezviz|tapo|imou|hikvision|dahua|cam\b/.test(s))
+	if (/camera|ipc|ezviz|tapo|imou|hikvision|dahua|cam\b|监控|摄像/.test(s))
 		return 'camera';
-	if (/printer|epson|canon|brother|hp-?laser|hp-?desk|hp-?envy/.test(s))
+	if (/printer|epson|canon|brother|hp-?laser|hp-?desk|hp-?envy|打印/.test(s))
 		return 'printer';
-	if (/gree|midea|haier|daikin|aircon|washer|fridge|hisense-?ac/.test(s))
+	if (/gree|midea|haier|daikin|aircon|aircondition|washer|fridge|hisense-?ac|空调|冰箱|洗衣|洗碗/.test(s))
 		return 'ac';
-	if (/docker|proxmox|pve|qemu|esxi|lxc|k8s|ubuntu|debian|centos|alpine|vm-/.test(s))
+	if (/desktop|imac|workstation|win-|pc\b/.test(s))
+		return 'desktop';
+	if (/docker|proxmox|pve|qemu|esxi|lxc|k8s|ubuntu|debian|centos|alpine|vm-|容器|宿主机|虚拟机|推理|\bct\d+\b/.test(s))
 		return 'docker';
-	if (/ipad|tablet|pad/.test(s))
+	if (/ipad|tablet|pad|平板/.test(s))
 		return 'tablet';
-	if (/iphone|xiaomi|redmi|huawei|honor|oppo|vivo|oneplus|pixel|galaxy|phone|android/.test(s))
+	if (/soundbox|homepod|echo|speaker|xiaoai|mi?ai|小爱|音箱|音响/.test(s))
+		return 'speaker';
+	if (/iphone|xiaomi|redmi|huawei|honor|oppo|vivo|oneplus|pixel|galaxy|phone|android|手机/.test(s))
 		return 'phone';
 	if (/nas|synology|qnap|fnos|truenas|unraid|ds\d+/.test(s))
 		return 'nas';
-	if (/soundbox|homepod|echo|speaker|xiaoai|mi?ai/.test(s))
-		return 'speaker';
-	if (/router|openwrt|immortalwrt|mesh|ap-|ax\d+|be\d+/.test(s))
+	if (/router|openwrt|immortalwrt|mesh|ap-|ax\d+|be\d+|路由|交换机|\bap\b/.test(s))
 		return 'router';
-	if (/lumi|aqara|mijia|yeelight|plug|sensor|esp|tuya|iot|smart/.test(s))
+	if (/lumi|aqara|mijia|yeelight|plug|sensor|esp|tuya|iot|smart|米家|云米|插座|传感器|网关|云丁|扫地|净水|微波|窗帘|智能/.test(s))
 		return 'iot';
-	if (/desktop|imac|workstation|win-|pc\b/.test(s))
-		return 'desktop';
-	if (/mac|macbook|laptop|thinkpad|surface|book/.test(s))
+	if (/mac|macbook|laptop|thinkpad|surface|book|笔记本/.test(s))
 		return 'laptop';
 	return 'devices';
 }
@@ -2789,6 +2789,9 @@ function mount(root, api) {
 			entry.tr.classList.toggle('is-selected', mac === selectedMac);
 			entry.tr.classList.toggle('mf-row-offline', isOfflineTab);
 			setText(entry.nameStrong, d.client.name);
+			entry.nameStrong.title = (d.client.hostname && d.client.hostname !== d.client.name && d.client.hostname !== d.client.mac)
+				? ('主机名: ' + d.client.hostname)
+				: '';
 			setText(entry.ipSmall, d.client.ip || d.client.mac);
 
 			var rawAccess = d.client.access || d.client.device || '';

@@ -5,7 +5,7 @@ import { cursor } from 'uci';
 import { discover_wans, strip_vlan } from './wan.uc';
 import { query_wireless } from './wifi.uc';
 import { canon_ip } from './iputil.uc';
-import { read_keepalived, read_pon, read_mwan3, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch, read_qos_audit, read_easytier } from './topo_ext.uc';
+import { read_keepalived, read_pon, read_mwan3, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch, read_qos_audit, read_qos_device_aliases, read_easytier } from './topo_ext.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const bus = connect();
@@ -268,6 +268,21 @@ cfg.foreach('maofan', 'device', (s) => {
 		};
 	}
 });
+
+let qos_aliases = read_qos_device_aliases(cfg);
+function resolve_client_names(mac, ip, ipv6, hint_name, lease_host, shost_name, known_name) {
+	let cust = custom_devices[mac];
+	let qos_name = qos_aliases.by_mac[mac]
+		?? (ip ? qos_aliases.by_ip[ip] : null)
+		?? (ipv6 ? qos_aliases.by_ip[ipv6] : null);
+	let orig_name = hint_name ?? lease_host ?? shost_name ?? known_name ?? mac;
+	return {
+		cust,
+		qos_name,
+		orig_name,
+		display_name: cust?.name ?? qos_name ?? orig_name
+	};
+}
 
 // Load DHCP leases & static host bindings
 let dhcp_leases_map = {};
@@ -581,11 +596,11 @@ for (let mac, client in online_map) {
 	if (!ip && client.ipv6)
 		ip = client.ipv6;
 
-	let cust = custom_devices[mac];
-	let orig_name = names[mac]?.name ?? dhcp_leases_map[mac]?.hostname ?? static_hosts[mac]?.name ?? mac;
-	let display_name = cust?.name ?? orig_name;
-	let w = wireless[mac] ?? null;
 	let lease = dhcp_leases_map[mac] ?? null;
+	let shost = static_hosts[mac] ?? null;
+	let resolved = resolve_client_names(mac, ip, client.ipv6, names[mac]?.name, lease?.hostname, shost?.name, null);
+	let cust = resolved.cust;
+	let w = wireless[mac] ?? null;
 	let ccount = 0;
 	let seen_cip = {};
 	let cand_ips = [];
@@ -612,9 +627,10 @@ for (let mac, client in online_map) {
 
 	push(client_list, {
 		mac: client.mac,
-		name: display_name,
-		hostname: orig_name,
+		name: resolved.display_name,
+		hostname: resolved.orig_name,
 		custom_name: cust?.name ?? null,
+		qos_name: resolved.qos_name ?? null,
 		custom_access: cust?.access ?? null,
 		icon: cust?.icon ?? null,
 		ip: ip,
@@ -1102,13 +1118,13 @@ for (let mac in keys(offline_candidates)) {
 	if (!match(mac, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) || online_macs[mac] || self_macs[mac])
 		continue;
 	let known = known_map[mac] ?? {};
-	let cust = custom_devices[mac];
 	let lease = dhcp_leases_map[mac] ?? null;
 	let shost = static_hosts[mac] ?? null;
 	let hint = names[mac] ?? null;
-	let orig_name = hint?.name ?? lease?.hostname ?? shost?.name ?? known.name ?? mac;
-	let display_name = cust?.name ?? orig_name;
 	let ip = known.ip ?? lease?.ipaddr ?? shost?.ip ?? (type(hint?.ipaddrs) == 'array' && length(hint.ipaddrs) ? hint.ipaddrs[0] : null);
+	let resolved = resolve_client_names(mac, ip, known.ipv6, hint?.name, lease?.hostname, shost?.name, known.name);
+	let cust = resolved.cust;
+	let display_name = resolved.display_name;
 	if (lan_self_ip && ip == lan_self_ip)
 		continue;
 	let has_traffic = ((totals[mac]?.rx ?? 0) + (totals[mac]?.tx ?? 0)) > 0 ||
@@ -1128,8 +1144,9 @@ for (let mac in keys(offline_candidates)) {
 	push(offline_list, {
 		mac: mac,
 		name: display_name,
-		hostname: orig_name,
+		hostname: resolved.orig_name,
 		custom_name: cust?.name ?? null,
+		qos_name: resolved.qos_name ?? null,
 		icon: cust?.icon ?? null,
 		ip: ip,
 		ipv6: known.ipv6 ?? null,
