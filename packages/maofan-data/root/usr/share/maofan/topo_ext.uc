@@ -137,7 +137,69 @@ export function read_keepalived() {
 	};
 };
 
+function s16_val(raw) {
+	let n = +raw;
+	if (n != n)
+		return null;
+	return (int(n) & 0x8000) ? (n - 0x10000) : n;
+}
+
+function approx_log10(x) {
+	if (x <= 0.0)
+		return null;
+	let k = 0.0;
+	let v = x * 1.0;
+	while (v >= 10.0) { v /= 10.0; k += 1.0; }
+	while (v < 1.0) { v *= 10.0; k -= 1.0; }
+	let z = v / 3.1622776601683795;
+	let u = (z - 1.0) / (z + 1.0);
+	let u2 = u * u;
+	let term = u;
+	let ln_z = 0.0;
+	for (let i = 1; i <= 13; i += 2) {
+		ln_z += term / i;
+		term *= u2;
+	}
+	ln_z *= 2.0;
+	return k + 0.5 + ln_z / 2.302585092994046;
+}
+
+function dbm_from_raw(raw) {
+	let n = +raw;
+	if (n != n || n <= 0)
+		return null;
+	let l10 = approx_log10(n * 0.0001);
+	if (l10 == null)
+		return null;
+	let dbm = 10.0 * l10;
+	return int(dbm * 100.0 + (dbm >= 0 ? 0.5 : -0.5)) / 100.0;
+}
+
+export function read_pon_optical() {
+	let raw = fs.readfile('/sys/kernel/debug/rtl9617c-pon/optical');
+	if (!raw)
+		return null;
+	let vals = {};
+	for (let tok in split(trim(raw), /\s+/)) {
+		let m = match(tok, /^([a-zA-Z0-9_]+)=([^\s]+)$/);
+		if (m)
+			vals[m[1]] = m[2];
+	}
+	let t_raw = vals.temperature_raw != null ? s16_val(vals.temperature_raw) : null;
+	let v_raw = vals.voltage_raw != null ? +vals.voltage_raw : null;
+	let b_raw = vals.bias_raw != null ? +vals.bias_raw : null;
+	return {
+		temp_c: t_raw != null ? int((t_raw / 256.0) * 10.0 + 0.5) / 10.0 : null,
+		voltage_v: (v_raw != null && v_raw > 0) ? int((v_raw * 0.0001) * 1000.0 + 0.5) / 1000.0 : null,
+		bias_ma: (b_raw != null && b_raw > 0) ? int((b_raw * 0.002) * 100.0 + 0.5) / 100.0 : null,
+		tx_dbm: dbm_from_raw(vals.tx_power_raw),
+		rx_dbm: dbm_from_raw(vals.rx_power_raw),
+		rx_los: vals.rx_los == '1'
+	};
+};
+
 export function read_pon(ubus_call) {
+	let opt = read_pon_optical();
 	if (fs.access('/usr/sbin/pon-status', 'x')) {
 		let raw = run_cmd('/usr/sbin/pon-status 2>/dev/null');
 		let d = parse_json(raw);
@@ -150,7 +212,8 @@ export function read_pon(ubus_call) {
 				link_up: !!d.summary?.pon_omci_link_up,
 				olt_vendor: d.itu?.omci?.olt_vendor ?? null,
 				omci_rx: d.summary?.omci_rx ?? null,
-				omci_tx: d.summary?.omci_tx ?? null
+				omci_tx: d.summary?.omci_tx ?? null,
+				optical: opt
 			};
 		}
 	}
@@ -163,13 +226,14 @@ export function read_pon(ubus_call) {
 				onu_id: st.activation?.omcc_onu_id ? +st.activation.omcc_onu_id : null,
 				omcc: st.activation?.omcc ? +st.activation.omcc : null,
 				link_up: st.activation?.omcc == '1',
-				olt_vendor: null,
-				omci_rx: null,
-				omci_tx: null
+				olt_vendor: st.omci?.olt_vendor ?? null,
+				omci_rx: st.omci?.rx != null ? +st.omci.rx : null,
+				omci_tx: st.omci?.tx != null ? +st.omci.tx : null,
+				optical: opt
 			};
 		}
 	}
-	return null;
+	return opt ? { mode: 'pon', ploam_state: null, onu_id: null, omcc: null, link_up: !opt.rx_los, olt_vendor: null, omci_rx: null, omci_tx: null, optical: opt } : null;
 };
 
 export function read_mwan3(ubus_call) {
@@ -357,6 +421,7 @@ export function probe_ha_peers(peers_raw, local_ips, prev_peers, now, local_self
 				rtt_ms: 0,
 				updated: now ?? time(),
 				hostname: local_self?.hostname ?? null,
+				uptime: local_self?.uptime ?? null,
 				ha: local_self?.ha ?? null,
 				memory: local_self?.memory ?? null,
 				pon: local_self?.pon ?? null,
@@ -378,6 +443,7 @@ export function probe_ha_peers(peers_raw, local_ips, prev_peers, now, local_self
 			rtt_ms: m ? (+m[1]) : null,
 			updated: now ?? time(),
 			hostname: peer_info?.hostname ?? prev?.hostname ?? null,
+			uptime: peer_info?.uptime ?? prev?.uptime ?? null,
 			ha: peer_info?.ha ?? prev?.ha ?? null,
 			memory: peer_info?.memory ?? prev?.memory ?? null,
 			pon: peer_info?.pon ?? prev?.pon ?? null,
@@ -605,6 +671,30 @@ export function read_qos_audit(cfg) {
 				st[m[1]] = +m[2];
 		}
 	}
+	let top_apps = [];
+	let apps_raw = fs.readfile('/proc/rtl9617c_dpi/apps');
+	if (apps_raw) {
+		for (let line in split(apps_raw, '\n')) {
+			let f = split(trim(line), '\t');
+			if (length(f) < 8)
+				continue;
+			let pkts = +f[5], by = +f[6];
+			if (pkts <= 0 && by <= 0)
+				continue;
+			push(top_apps, {
+				id: f[1],
+				name: f[2],
+				cos: +f[3],
+				source: f[4],
+				packets: pkts,
+				bytes: by,
+				grp: +f[7]
+			});
+		}
+		sort(top_apps, (a, b) => (b.bytes != a.bytes ? (b.bytes - a.bytes) : (b.packets - a.packets)));
+		if (length(top_apps) > 8)
+			top_apps = slice(top_apps, 0, 8);
+	}
 	return {
 		global_enabled: global_en,
 		dos_enabled: dos_en,
@@ -620,6 +710,58 @@ export function read_qos_audit(cfg) {
 		bt_hits: st.bt_hits ?? 0,
 		elephant_hits: st.elephant_hits ?? 0,
 		pps_guard_hits: st.pps_guard_hits ?? 0,
-		blocked_flows: st.blocked_flows ?? 0
+		blocked_flows: st.blocked_flows ?? 0,
+		top_apps
+	};
+};
+
+export function read_easytier() {
+	if (!fs.access('/sys/class/net/et0') || !fs.access('/usr/bin/easytier-cli', 'x'))
+		return null;
+	let raw = run_cmd('timeout 2 /usr/bin/easytier-cli -o json peer 2>/dev/null');
+	let arr = parse_json(raw);
+	if (type(arr) != 'array')
+		return null;
+	let self_node = null;
+	let peers = [];
+	for (let item in arr) {
+		if (type(item) != 'object')
+			continue;
+		if (item.cost == 'Local') {
+			self_node = {
+				ipv4: item.ipv4 ?? null,
+				hostname: item.hostname ?? null,
+				nat_type: item.nat_type ?? null,
+				version: item.version ?? null
+			};
+			continue;
+		}
+		let hn = '' + (item.hostname ?? '');
+		if (!length(item.ipv4) && substr(hn, 0, 12) == 'PublicServer')
+			continue;
+		let lat = (item.lat_ms != null && item.lat_ms != '-') ? +item.lat_ms : null;
+		push(peers, {
+			ipv4: item.ipv4 ?? null,
+			cidr: item.cidr ?? null,
+			hostname: item.hostname ?? null,
+			cost: item.cost ?? null,
+			lat_ms: (lat == lat) ? lat : null,
+			loss_rate: item.loss_rate ?? null,
+			rx_bytes: item.rx_bytes ?? null,
+			tx_bytes: item.tx_bytes ?? null,
+			tunnel_proto: item.tunnel_proto ?? null,
+			nat_type: item.nat_type ?? null
+		});
+	}
+	let rx_b = read_num_file('/sys/class/net/et0/statistics/rx_bytes');
+	let tx_b = read_num_file('/sys/class/net/et0/statistics/tx_bytes');
+	return {
+		up: true,
+		self_ip: self_node?.ipv4 ?? null,
+		self_hostname: self_node?.hostname ?? null,
+		self_nat: self_node?.nat_type ?? null,
+		rx_bytes: rx_b,
+		tx_bytes: tx_b,
+		peers
 	};
 };

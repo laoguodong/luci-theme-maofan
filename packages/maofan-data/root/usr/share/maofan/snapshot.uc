@@ -5,7 +5,7 @@ import { cursor } from 'uci';
 import { discover_wans, strip_vlan } from './wan.uc';
 import { query_wireless } from './wifi.uc';
 import { canon_ip } from './iputil.uc';
-import { read_keepalived, read_pon, read_mwan3, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch, read_qos_audit } from './topo_ext.uc';
+import { read_keepalived, read_pon, read_mwan3, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch, read_qos_audit, read_easytier } from './topo_ext.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const bus = connect();
@@ -1291,6 +1291,7 @@ if (type(ext_data) != 'object' || (now - (ext_data.updated ?? 0)) > 30) {
 	let prev_peers = type(ext_data) == 'object' ? ext_data.ha_peers : null;
 	let lself = {
 		hostname: board?.hostname ?? null,
+		uptime: info.uptime,
 		ha: ha_local?.instances?.[0] ? {
 			state_name: ha_local.instances[0].state_name,
 			vipset: ha_local.instances[0].vipset,
@@ -1305,7 +1306,9 @@ if (type(ext_data) != 'object' || (now - (ext_data.updated ?? 0)) > 30) {
 		updated: now,
 		peers_at: now,
 		ha_peers: ha_peers_now,
-		switch_panel: length(switch_url_cfg) ? fetch_switch(switch_url_cfg, prev_sw, now, ha_peers_now) : null
+		switch_panel: length(switch_url_cfg) ? fetch_switch(switch_url_cfg, prev_sw, now, ha_peers_now) : null,
+		easytier: read_easytier(),
+		easytier_at: now
 	};
 	try {
 		fs.writefile('/tmp/maofan-ext.json', sprintf('%J', ext_data));
@@ -1321,6 +1324,7 @@ let ha = (ha_local || length(ext_data?.ha_peers ?? []) > 0) ? {
 } : null;
 let switch_panel = ext_data?.switch_panel ?? null;
 let qos_audit = read_qos_audit(cfg);
+let easytier = ext_data?.easytier ?? null;
 
 let response = {
 	time: now,
@@ -1405,6 +1409,7 @@ let response = {
 	mwan3,
 	switch_panel,
 	qos_audit,
+	easytier,
 	nat,
 	nat_running: fs.access('/tmp/maofan-nat.lock'),
 	update: {
@@ -1434,6 +1439,7 @@ if (include_history && cache_valid) {
 	response.history = {
 		interval: cache.interval,
 		wan: cache.wan_samples ?? [],
+		wans: cache.wan_samples_by_iface ?? {},
 		devices: cache.devices ?? {}
 	};
 }

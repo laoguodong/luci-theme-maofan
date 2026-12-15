@@ -346,6 +346,52 @@ function createTrafficChart(container) {
 		return Y1 - (mbps / state.max) * H;
 	}
 
+	// Monotone cubic Hermite spline (Fritsch-Carlson): silky smooth and never overshoots below 0
+	function buildSmoothPath(pts) {
+		if (!pts.length) return '';
+		if (pts.length === 1) return 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
+		var m = [];
+		var d = [];
+		for (var i = 0; i < pts.length - 1; i++) {
+			var dx = pts[i + 1].x - pts[i].x || 1;
+			d.push((pts[i + 1].y - pts[i].y) / dx);
+		}
+		m.push(d[0]);
+		for (var j = 1; j < pts.length - 1; j++) {
+			if (d[j - 1] * d[j] <= 0)
+				m.push(0);
+			else
+				m.push((d[j - 1] + d[j]) / 2);
+		}
+		m.push(d[d.length - 1]);
+		for (var k = 0; k < d.length; k++) {
+			if (d[k] === 0) {
+				m[k] = 0;
+				m[k + 1] = 0;
+			} else {
+				var a = m[k] / d[k], b = m[k + 1] / d[k];
+				var s = a * a + b * b;
+				if (s > 9) {
+					var t = 3 / Math.sqrt(s);
+					m[k] = t * a * d[k];
+					m[k + 1] = t * b * d[k];
+				}
+			}
+		}
+		var path = 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
+		for (var p = 0; p < pts.length - 1; p++) {
+			var step = (pts[p + 1].x - pts[p].x) / 3;
+			var cp1x = pts[p].x + step;
+			var cp1y = Math.max(Y0, Math.min(Y1, pts[p].y + m[p] * step));
+			var cp2x = pts[p + 1].x - step;
+			var cp2y = Math.max(Y0, Math.min(Y1, pts[p + 1].y - m[p + 1] * step));
+			path += 'C' + cp1x.toFixed(1) + ',' + cp1y.toFixed(1) +
+				' ' + cp2x.toFixed(1) + ',' + cp2y.toFixed(1) +
+				' ' + pts[p + 1].x.toFixed(1) + ',' + pts[p + 1].y.toFixed(1);
+		}
+		return path;
+	}
+
 	function updateHover(clientX) {
 		if (state.mode !== 'line')
 			return;
@@ -521,52 +567,6 @@ function createTrafficChart(container) {
 			tooltip.classList.toggle('is-right', leftPct > 68);
 		}
 
-		// Monotone cubic Hermite spline (Fritsch-Carlson): silky smooth and never overshoots below 0
-		function buildSmoothPath(pts) {
-			if (!pts.length) return '';
-			if (pts.length === 1) return 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
-			var m = [];
-			var d = [];
-			for (var i = 0; i < pts.length - 1; i++) {
-				var dx = pts[i + 1].x - pts[i].x || 1;
-				d.push((pts[i + 1].y - pts[i].y) / dx);
-			}
-			m.push(d[0]);
-			for (var j = 1; j < pts.length - 1; j++) {
-				if (d[j - 1] * d[j] <= 0)
-					m.push(0);
-				else
-					m.push((d[j - 1] + d[j]) / 2);
-			}
-			m.push(d[d.length - 1]);
-			for (var k = 0; k < d.length; k++) {
-				if (d[k] === 0) {
-					m[k] = 0;
-					m[k + 1] = 0;
-				} else {
-					var a = m[k] / d[k], b = m[k + 1] / d[k];
-					var s = a * a + b * b;
-					if (s > 9) {
-						var t = 3 / Math.sqrt(s);
-						m[k] = t * a * d[k];
-						m[k + 1] = t * b * d[k];
-					}
-				}
-			}
-			var path = 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
-			for (var p = 0; p < pts.length - 1; p++) {
-				var step = (pts[p + 1].x - pts[p].x) / 3;
-				var cp1x = pts[p].x + step;
-				var cp1y = Math.max(Y0, Math.min(Y1, pts[p].y + m[p] * step));
-				var cp2x = pts[p + 1].x - step;
-				var cp2y = Math.max(Y0, Math.min(Y1, pts[p + 1].y - m[p + 1] * step));
-				path += 'C' + cp1x.toFixed(1) + ',' + cp1y.toFixed(1) +
-					' ' + cp2x.toFixed(1) + ',' + cp2y.toFixed(1) +
-					' ' + pts[p + 1].x.toFixed(1) + ',' + pts[p + 1].y.toFixed(1);
-			}
-			return path;
-		}
-
 		var isToday = mode === 'today';
 		var lastActive = isToday ? ((curIdx >= 0 && curIdx < n) ? curIdx : (n - 1)) : (n - 1);
 		if (isToday) {
@@ -719,7 +719,10 @@ function createTrafficChart(container) {
 			? Math.max.apply(null, inWindow.map(function(s) { return Math.max(s.rx || 0, s.tx || 0); }))
 			: 0;
 		var peakMbps = peakBytes * 8 / 1e6;
-		var max = peakMbps <= 0.5 ? 1
+		var max = peakMbps <= 0.1 ? 0.2
+			: peakMbps <= 0.25 ? 0.4
+			: peakMbps <= 0.5 ? 0.8
+			: peakMbps <= 1 ? 1.2
 			: peakMbps <= 2 ? 2
 			: peakMbps <= 5 ? 5
 			: peakMbps <= 10 ? 10
@@ -730,7 +733,7 @@ function createTrafficChart(container) {
 		state.start = start;
 		state.end = end;
 		state.max = max;
-		setAxisLeft(max >= 1000 ? 62 : (max >= 100 ? 65 : 58));
+		setAxisLeft(max >= 1000 ? 64 : (max < 1 ? 66 : (max >= 100 ? 65 : 58)));
 
 		// Horizontal dashed grid + Y labels
 		for (var i = 0; i < 5; i++) {
@@ -749,6 +752,8 @@ function createTrafficChart(container) {
 			if (labelVal >= 1000) {
 				var gbps = labelVal / 1000;
 				labelText = (gbps >= 10 ? Math.round(gbps) : gbps.toFixed(1).replace(/\.0$/, '')) + ' Gbps';
+			} else if (max < 1) {
+				labelText = Math.round(labelVal * 1000) + ' Kbps';
 			} else {
 				labelText = (max <= 2 ? labelVal.toFixed(1) : Math.round(labelVal)) + ' Mbps';
 			}
@@ -757,7 +762,7 @@ function createTrafficChart(container) {
 			axisLayer.appendChild(t);
 		}
 
-		// Split into continuous segments and render area + stroke
+		// Split into continuous segments and render smooth spline area + stroke + live endpoint glow
 		var gapLimit = Math.max(15, seconds / 20);
 		['rx', 'tx'].forEach(function(key) {
 			var segments = [];
@@ -779,19 +784,21 @@ function createTrafficChart(container) {
 			if (seg.length)
 				segments.push(seg);
 
+			var colorVar = key === 'rx' ? 'var(--mf-down)' : 'var(--mf-up)';
+			var lastAnchor = null;
 			segments.forEach(function(pts) {
-				var lineD = '';
-				var firstX = 0, lastX = 0;
-				pts.forEach(function(s, idx) {
-					var x = X0 + ((s.time - start) / seconds) * W;
-					var y = calcY(s[key]);
-					if (idx === 0)
-						firstX = x;
-					lastX = x;
-					lineD += (idx === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1);
+				var coords = pts.map(function(s) {
+					return {
+						x: X0 + ((s.time - start) / seconds) * W,
+						y: calcY(s[key])
+					};
 				});
-				if (pts.length >= 2) {
-					var areaD = lineD + 'L' + lastX.toFixed(1) + ',' + Y1 + 'L' + firstX.toFixed(1) + ',' + Y1 + 'Z';
+				var lineD = buildSmoothPath(coords);
+				var firstX = coords[0].x;
+				var lastPt = coords[coords.length - 1];
+				lastAnchor = lastPt;
+				if (coords.length >= 2) {
+					var areaD = lineD + 'L' + lastPt.x.toFixed(1) + ',' + Y1 + 'L' + firstX.toFixed(1) + ',' + Y1 + 'Z';
 					areaLayer.appendChild(svgNode('path', {
 						d: areaD,
 						fill: key === 'rx' ? 'url(#mf-grad-down)' : 'url(#mf-grad-up)'
@@ -800,12 +807,29 @@ function createTrafficChart(container) {
 				lineLayer.appendChild(svgNode('path', {
 					d: lineD,
 					fill: 'none',
-					stroke: key === 'rx' ? 'var(--mf-down)' : 'var(--mf-up)',
-					'stroke-width': 2.2,
+					stroke: colorVar,
+					'stroke-width': 2.3,
 					'stroke-linejoin': 'round',
 					'stroke-linecap': 'round'
 				}));
 			});
+			if (lastAnchor) {
+				lineLayer.appendChild(svgNode('circle', {
+					cx: lastAnchor.x.toFixed(1),
+					cy: lastAnchor.y.toFixed(1),
+					r: 5.5,
+					fill: colorVar,
+					opacity: '0.24'
+				}));
+				lineLayer.appendChild(svgNode('circle', {
+					cx: lastAnchor.x.toFixed(1),
+					cy: lastAnchor.y.toFixed(1),
+					r: 3.2,
+					fill: colorVar,
+					stroke: 'var(--mf-card)',
+					'stroke-width': 1.6
+				}));
+			}
 		});
 
 		// X-axis clock labels
@@ -839,7 +863,9 @@ function mount(root, api) {
 	var lastWanDevice = null;
 	var selectedWanName = null;
 	var samples = [];
-	var trafficView = '15m'; // '15m' | 'today' | '7d'
+	var wanSamplesMap = {};
+	var trafficIface = 'all'; // 'all' | wan name
+	var trafficView = '15m'; // '5m' | '15m' | 'today' | '7d'
 	var showAllDevices = false;
 	var clientTabMode = 'online'; // 'online' | 'offline'
 	var clientSortMode = 'rate'; // 'rate' | 'traffic' | 'name' (#36)
@@ -873,7 +899,7 @@ function mount(root, api) {
 
 	var css = document.createElement('link');
 	css.rel = 'stylesheet';
-	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-21';
+	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-22';
 	document.head.appendChild(css);
 	root.classList.add('mf-dashboard');
 
@@ -2084,20 +2110,36 @@ function mount(root, api) {
 			trafficViewBtns[key] = b;
 			return b;
 		}
+		var trafficIfaceSeg = el('div', 'mf-seg mf-seg-xs mf-traffic-iface-seg');
+		trafficIfaceSeg.style.display = 'none';
 		var trafficTools = add(el('div', 'mf-traffic-tools'), [
+			trafficIfaceSeg,
 			add(el('span', 'mf-legend-pair'), [
 				add(el('span', 'mf-legend-chip'), [el('i', 'mf-line-mark down'), document.createTextNode('下载')]),
 				add(el('span', 'mf-legend-chip'), [el('i', 'mf-line-mark up'), document.createTextNode('上传')])
 			]),
 			add(el('div', 'mf-seg'), [
+				makeTrafficBtn('5m', '5 分钟'),
 				makeTrafficBtn('15m', '15 分钟'),
 				makeTrafficBtn('today', '今日'),
 				makeTrafficBtn('7d', '7 天')
 			])
 		]);
+		var trafficLiveDown = el('strong', 'mf-down', '—');
+		var trafficLiveUp = el('strong', 'mf-up', '—');
+		var trafficPeakEl = el('strong', '', '—');
+		var trafficAvgEl = el('strong', '', '—');
+		var trafficSampleInfo = el('span', 'mf-note mf-traffic-pulse', '实时采样');
+		var trafficStatsStrip = add(el('div', 'mf-traffic-stats'), [
+			add(el('div', 'mf-tstat-item'), [el('span', 'mf-note', '当前 ↓'), trafficLiveDown]),
+			add(el('div', 'mf-tstat-item'), [el('span', 'mf-note', '当前 ↑'), trafficLiveUp]),
+			add(el('div', 'mf-tstat-item'), [el('span', 'mf-note', '窗口峰值 ↓/↑'), trafficPeakEl]),
+			add(el('div', 'mf-tstat-item'), [el('span', 'mf-note', '窗口均值 ↓/↑'), trafficAvgEl]),
+			trafficSampleInfo
+		]);
 		var chartWrap = el('div', 'mf-chart-wrap');
 		var chartCtrl = createTrafficChart(chartWrap);
-		add(trafficCard, [add(el('div', 'mf-card-head'), [trafficHeadLeft, trafficTools]), chartWrap]);
+		add(trafficCard, [add(el('div', 'mf-card-head'), [trafficHeadLeft, trafficTools]), trafficStatsStrip, chartWrap]);
 
 		// Internet info card (aligned strictly to match Traffic chart height)
 		var internetCard = el('section', 'mf-card mf-equal-card mf-internet-card');
@@ -2132,17 +2174,22 @@ function mount(root, api) {
 			row: add(el('div', 'mf-row mf-row-ipv6'), [el('span', 'mf-row-label', 'IPv6'), ipv6ValEl]),
 			valEl: ipv6ValEl
 		};
+		var wanSessionRow = makeInfoRow('会话累计');
+		var wanOverviewStrip = el('div', 'mf-wan-overview-strip');
+		wanOverviewStrip.style.display = 'none';
 		var internetRows = add(el('div', 'mf-internet-rows'), [
 			wanIpRow.row,
 			pubIpRow.row,
 			gwRow.row,
 			gwLatRow,
 			dnsRow.row,
-			ipv6Row.row
+			ipv6Row.row,
+			wanSessionRow.row
 		]);
 
 		add(internetCard, [
 			cardHeader('globe', '上网信息', '', internetHeadExtra),
+			wanOverviewStrip,
 			internetRows
 		]);
 
@@ -2420,7 +2467,7 @@ function mount(root, api) {
 		]);
 		rowCluster.style.display = 'none';
 
-		add(root, [top, statusEl, errorEl, metrics, rowMid, rowBottom, rowCluster, portsCard]);
+		add(root, [top, statusEl, errorEl, metrics, rowMid, rowCluster, rowBottom, portsCard]);
 
 		var overlayHelpers = {
 			icon: icon,
@@ -2483,8 +2530,17 @@ function mount(root, api) {
 			usbStripEl: usbStripEl,
 			trafficSubEl: trafficSubEl,
 			trafficViewBtns: trafficViewBtns,
+			trafficIfaceSeg: trafficIfaceSeg,
+			trafficStatsStrip: trafficStatsStrip,
+			trafficLiveDown: trafficLiveDown,
+			trafficLiveUp: trafficLiveUp,
+			trafficPeakEl: trafficPeakEl,
+			trafficAvgEl: trafficAvgEl,
+			trafficSampleInfo: trafficSampleInfo,
 			chart: chartCtrl,
 			wanTabsEl: wanTabsEl,
+			wanOverviewStrip: wanOverviewStrip,
+			wanSessionEl: wanSessionRow.valEl,
 			wanProtoPill: wanProtoPill,
 			wanProtoDot: wanProtoDot,
 			wanProtoText: wanProtoText,
@@ -2554,8 +2610,33 @@ function mount(root, api) {
 		Object.keys(ui.trafficViewBtns).forEach(function(k) {
 			ui.trafficViewBtns[k].classList.toggle('is-active', trafficView === k);
 		});
+		var wanList = (latest && Array.isArray(latest.wans)) ? latest.wans : [];
+		var isLine = (trafficView === '5m' || trafficView === '15m');
+		if (isLine && wanList.length > 1) {
+			var opts = [{ key: 'all', label: '全网' }].concat(wanList.map(function(w) { return { key: w.name, label: w.label || w.name }; }));
+			if (!opts.some(function(o) { return o.key === trafficIface; }))
+				trafficIface = 'all';
+			var sig = opts.map(function(o) { return o.key + ':' + (o.key === trafficIface ? 1 : 0); }).join('|');
+			if (ui.trafficIfaceSeg.dataset.sig !== sig) {
+				ui.trafficIfaceSeg.dataset.sig = sig;
+				ui.trafficIfaceSeg.replaceChildren.apply(ui.trafficIfaceSeg, opts.map(function(o) {
+					var btn = el('button', 'mf-seg-btn' + (o.key === trafficIface ? ' is-active' : ''), o.label);
+					btn.type = 'button';
+					btn.onclick = function() {
+						trafficIface = o.key;
+						renderTrafficChart();
+					};
+					return btn;
+				}));
+			}
+			ui.trafficIfaceSeg.style.display = '';
+		} else {
+			ui.trafficIfaceSeg.style.display = 'none';
+		}
+
 		var stats = latest && latest.traffic_stats;
 		if (trafficView === 'today' || trafficView === '7d') {
+			ui.trafficStatsStrip.style.display = 'none';
 			var arr = trafficView === 'today'
 				? ((stats && stats.hourly) || [])
 				: ((stats && stats.daily) || []);
@@ -2565,8 +2646,27 @@ function mount(root, api) {
 			ui.trafficSubEl.style.display = '';
 			ui.chart.updateBars(trafficView, stats);
 		} else {
+			var winSec = trafficView === '5m' ? 300 : 900;
+			var activeSamples = (trafficIface !== 'all' && wanSamplesMap[trafficIface]) ? wanSamplesMap[trafficIface] : samples;
+			var valid = activeSamples.filter(function(pt) { return pt.rx != null && (!latest || !latest.time || pt.time >= latest.time - winSec); });
+			var lastPt = valid.length ? valid[valid.length - 1] : null;
+			var pRx = 0, pTx = 0, sRx = 0, sTx = 0;
+			valid.forEach(function(pt) {
+				if ((pt.rx || 0) > pRx) pRx = pt.rx || 0;
+				if ((pt.tx || 0) > pTx) pTx = pt.tx || 0;
+				sRx += (pt.rx || 0);
+				sTx += (pt.tx || 0);
+			});
+			var nPts = valid.length;
+			setText(ui.trafficLiveDown, lastPt ? core.rate(lastPt.rx) : '—');
+			setText(ui.trafficLiveUp, lastPt ? core.rate(lastPt.tx) : '—');
+			setText(ui.trafficPeakEl, nPts ? (core.rate(pRx) + ' / ' + core.rate(pTx)) : '—');
+			setText(ui.trafficAvgEl, nPts ? (core.rate(sRx / nPts) + ' / ' + core.rate(sTx / nPts)) : '—');
+			var iv = (latest && latest.collector && latest.collector.interval) ? (latest.collector.interval + 's 采样') : '5s 采样';
+			setText(ui.trafficSampleInfo, (trafficIface === 'all' ? '聚合' : trafficIface) + ' · ' + nPts + ' 点 · ' + iv);
+			ui.trafficStatsStrip.style.display = '';
 			ui.trafficSubEl.style.display = 'none';
-			ui.chart.update(samples, 900);
+			ui.chart.update(activeSamples, winSec);
 		}
 	}
 
@@ -2860,13 +2960,20 @@ function mount(root, api) {
 		var wanKey = (Array.isArray(s.wans) && s.wans.length > 1)
 			? s.wans.map(function(w) { return w.name; }).join(',')
 			: (s.wan && s.wan.device);
-		if (lastWanDevice != null && wanKey != null && wanKey !== lastWanDevice)
+		if (lastWanDevice != null && wanKey != null && wanKey !== lastWanDevice) {
 			samples = [];
+			wanSamplesMap = {};
+		}
 		if (wanKey != null)
 			lastWanDevice = wanKey;
 
 		if (s.history && Array.isArray(s.history.wan)) {
 			samples = core.mergeHistory(samples, s.history.wan, s.time, 900);
+			if (s.history.wans && typeof s.history.wans === 'object') {
+				Object.keys(s.history.wans).forEach(function(wn) {
+					wanSamplesMap[wn] = core.mergeHistory(wanSamplesMap[wn] || [], s.history.wans[wn], s.time, 900);
+				});
+			}
 			needHistory = false;
 		}
 
@@ -2885,6 +2992,27 @@ function mount(root, api) {
 
 		if (rx != null || !samples.length)
 			samples = core.mergeHistory(samples, [{ time: pointTime, rx: rx, tx: tx }], s.time, 900);
+
+		if (Array.isArray(s.wans)) {
+			var prevWans = {};
+			if (prev && Array.isArray(prev.wans)) {
+				prev.wans.forEach(function(pw) { if (pw && pw.name) prevWans[pw.name] = pw; });
+			}
+			s.wans.forEach(function(w) {
+				if (!w || !w.name) return;
+				var pw = prevWans[w.name];
+				var wrx = core.delta(w.counters && w.counters.rx, pw && pw.counters && pw.counters.rx, dt);
+				var wtx = core.delta(w.counters && w.counters.tx, pw && pw.counters && pw.counters.tx, dt);
+				var wt = s.time;
+				if (wrx == null && w.rate && w.rate.rx != null) {
+					wrx = w.rate.rx;
+					wtx = w.rate.tx;
+					if (w.rate.time) wt = w.rate.time;
+				}
+				if (wrx != null || !wanSamplesMap[w.name])
+					wanSamplesMap[w.name] = core.mergeHistory(wanSamplesMap[w.name] || [], [{ time: wt, rx: wrx, tx: wtx }], s.time, 900);
+			});
+		}
 
 		return { rx: rx, tx: tx };
 	}
@@ -3196,6 +3324,42 @@ function mount(root, api) {
 		var status = core.ipStatus(activeWan, activeNat, s.time);
 		ui.pubIpEl.title = status.text;
 
+		var sessC = activeWan && activeWan.counters;
+		var sessParts = [];
+		if (sessC && sessC.rx != null) sessParts.push('收 ' + core.bytes(sessC.rx));
+		if (sessC && sessC.tx != null) sessParts.push('发 ' + core.bytes(sessC.tx));
+		if (activeWan && activeWan.uptime > 0) sessParts.push('在线 ' + formatUptime(activeWan.uptime));
+		setText(ui.wanSessionEl, sessParts.join(' · ') || '—');
+
+		if (isMultiWan) {
+			ui.wanOverviewStrip.style.display = '';
+			ui.wanOverviewStrip.replaceChildren.apply(ui.wanOverviewStrip, wanSummary.list.map(function(w) {
+				var isSel = w.name === selectedWanName;
+				var natShort = w.nat ? (w.nat.type === 'open' ? '公网' : (w.nat.type === 'full-cone' ? 'NAT1' : (w.nat.type === 'restricted' ? 'NAT2' : (w.nat.type === 'port-restricted' ? 'NAT3' : 'NAT?')))) : '—';
+				var latTxt = (w.gateway_latency_ms != null && Number.isFinite(w.gateway_latency_ms)) ? ((w.gateway_latency_ms < 1 ? '<1' : Math.round(w.gateway_latency_ms)) + 'ms') : '—';
+				var wr = w.rate && w.rate.rx != null ? ('↓' + formatBpsCompact(w.rate.rx * 8)) : (w.up ? '在线' : '离线');
+				var pill = el('button', 'mf-wan-mini' + (isSel ? ' is-selected' : '') + (w.up ? '' : ' is-down'));
+				pill.type = 'button';
+				pill.onclick = function() {
+					selectedWanName = w.name;
+					if (w.name && wanSamplesMap[w.name] && (trafficView === '5m' || trafficView === '15m'))
+						trafficIface = w.name;
+					if (latest) updateView(latest);
+				};
+				add(pill, [
+					add(el('span', 'mf-wan-mini-top'), [
+						el('i', 'mf-dot ' + (w.up ? 'is-up' : 'is-down')),
+						el('strong', '', w.label || w.name),
+						el('span', 'mf-wan-mini-nat ' + (natShort === '公网' || natShort === 'NAT1' ? 'is-ok' : 'is-warn'), natShort)
+					]),
+					el('span', 'mf-wan-mini-sub', wr + ' · ' + latTxt)
+				]);
+				return pill;
+			}));
+		} else {
+			ui.wanOverviewStrip.style.display = 'none';
+		}
+
 		// Clients (Online & Offline)
 		var acc = s.accounting || {};
 		var periodLabel = acc.period || '本月';
@@ -3491,18 +3655,19 @@ function mount(root, api) {
 		return '';
 	}
 
-	function renderTopologySvg(peers, sw, peerMap) {
+	function renderTopologySvg(peers, sw, peerMap, easytier, s) {
 		var p0 = peers[0] || { ip: '192.168.1.97', hostname: 'PT1500-UNICOM', online: false, ports: [] };
 		var p1 = peers[1] || { ip: '192.168.1.98', hostname: 'PT1500-CMCC', online: false, ports: [] };
-		var p0Pon = p0.pon || {};
+		var p0Pon = p0.pon || (s && s.pon) || {};
 		var p1Pon = p1.pon || {};
 		var p0Lan1 = (p0.ports || []).find(function(x) { return x.name === 'lan1'; }) || {};
 		var p1Lan1 = (p1.ports || []).find(function(x) { return x.name === 'lan1'; }) || {};
 		var p0PonPort = (p0.ports || []).find(function(x) { return x.name === 'pon0'; }) || {};
 		var p1PonPort = (p1.ports || []).find(function(x) { return x.name === 'pon0'; }) || {};
 		var swPorts = (sw && sw.ports) || [];
+		var hasEt = !!(easytier && easytier.up);
 
-		var svg = svgNode('svg', { viewBox: '0 0 1000 328', class: 'mf-topo-svg', role: 'img', 'aria-label': '全屋网络物理拓扑图' });
+		var svg = svgNode('svg', { viewBox: '0 0 1000 404', class: 'mf-topo-svg', role: 'img', 'aria-label': '全屋网络物理拓扑图' });
 
 		var defs = svgNode('defs', {});
 		var filt = svgNode('filter', { id: 'mfTopoShadow', x: '-6%', y: '-10%', width: '112%', height: '128%' });
@@ -3513,7 +3678,6 @@ function mount(root, api) {
 		function drawFiberIcon(parent, x, y, active) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
 			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 34, height: 34, rx: 10, class: 'mf-topo-ico-box ' + (active ? 'is-ok' : 'is-warn') }));
-			// Optical fiber cloud + core
 			g.appendChild(svgNode('path', {
 				d: 'M11 22h12a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 13 12.8 4.2 4.2 0 0 0 11 22z',
 				class: 'mf-topo-ico-stroke ' + (active ? 'is-ok' : 'is-warn')
@@ -3524,11 +3688,8 @@ function mount(root, api) {
 		function drawRouterIcon(parent, x, y, tone) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
 			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 42, height: 42, rx: 11, class: 'mf-topo-ico-box ' + tone }));
-			// Antennas
 			g.appendChild(svgNode('path', { d: 'M13 18V10M29 18V10', class: 'mf-topo-ico-stroke ' + tone }));
-			// Chassis
 			g.appendChild(svgNode('rect', { x: 8, y: 18, width: 26, height: 13, rx: 3.5, class: 'mf-topo-ico-stroke ' + tone }));
-			// Status LEDs
 			g.appendChild(svgNode('circle', { cx: 14, cy: 24.5, r: 1.7, class: 'mf-topo-ico-dot ' + tone }));
 			g.appendChild(svgNode('circle', { cx: 20, cy: 24.5, r: 1.7, class: 'mf-topo-ico-dot ' + tone }));
 			g.appendChild(svgNode('line', { x1: 25, y1: 24.5, x2: 30, y2: 24.5, class: 'mf-topo-ico-stroke ' + tone }));
@@ -3540,9 +3701,24 @@ function mount(root, api) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
 			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 42, height: 42, rx: 11, class: 'mf-topo-ico-box ' + tone }));
 			g.appendChild(svgNode('rect', { x: 7, y: 14, width: 28, height: 14, rx: 3, class: 'mf-topo-ico-stroke ' + tone }));
-			// 4 mini port squares inside switch icon
 			for (var k = 0; k < 4; k++) {
 				g.appendChild(svgNode('rect', { x: 10.5 + k * 5.5, y: 18.5, width: 3.5, height: 5, rx: 0.8, class: 'mf-topo-ico-dot ' + tone }));
+			}
+			parent.appendChild(g);
+		}
+
+		function drawLeafIcon(parent, x, y, kind, active) {
+			var tone = active ? 'is-info' : 'is-warn';
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 32, height: 32, rx: 9, class: 'mf-topo-ico-box ' + tone }));
+			if (kind === 'mesh') {
+				g.appendChild(svgNode('circle', { cx: 16, cy: 10, r: 2.3, class: 'mf-topo-ico-dot ' + tone }));
+				g.appendChild(svgNode('circle', { cx: 10, cy: 21, r: 2.3, class: 'mf-topo-ico-dot ' + tone }));
+				g.appendChild(svgNode('circle', { cx: 22, cy: 21, r: 2.3, class: 'mf-topo-ico-dot ' + tone }));
+				g.appendChild(svgNode('path', { d: 'M16 12.2L11.5 19M16 12.2L20.5 19M12.3 21H19.7', class: 'mf-topo-ico-stroke ' + tone }));
+			} else {
+				g.appendChild(svgNode('rect', { x: 8, y: 9, width: 16, height: 10, rx: 2, class: 'mf-topo-ico-stroke ' + tone }));
+				g.appendChild(svgNode('path', { d: 'M12 22h8M16 19v3', class: 'mf-topo-ico-stroke ' + tone }));
 			}
 			parent.appendChild(g);
 		}
@@ -3558,7 +3734,7 @@ function mount(root, api) {
 		}
 		function addEdgeTag(x, y, text, active) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
-			var w = Math.max(68, text.length * 7 + 18);
+			var w = Math.max(70, text.length * 6.8 + 18);
 			g.appendChild(svgNode('rect', { x: -w / 2, y: -11, width: w, height: 22, rx: 11, class: 'mf-topo-tag-bg ' + (active ? 'is-up' : 'is-down') }));
 			var t = svgNode('text', { x: 0, y: 3.5, 'text-anchor': 'middle', class: 'mf-topo-tag-txt' });
 			t.textContent = text;
@@ -3568,49 +3744,61 @@ function mount(root, api) {
 
 		var swP0Idx = swPorts.findIndex(function(sp) { return sp.detected_ip === p0.ip; });
 		var swP1Idx = swPorts.findIndex(function(sp) { return sp.detected_ip === p1.ip; });
-		var swP0X = swP0Idx >= 0 ? (220 + 18 + swP0Idx * 88 + 40) : 405;
-		var swP1X = swP1Idx >= 0 ? (220 + 18 + swP1Idx * 88 + 40) : 595;
+		var swP0X = swP0Idx >= 0 ? (210 + 16 + swP0Idx * 92 + 42) : 405;
+		var swP1X = swP1Idx >= 0 ? (210 + 16 + swP1Idx * 92 + 42) : 595;
 		var swP0Tag = swP0Idx >= 0 ? ('LAN1 ↔ P' + swPorts[swP0Idx].port_num + ' · ' + (p0Lan1.speed_label || '2.5G')) : ('LAN1 · ' + (p0Lan1.speed_label || '2.5G'));
 		var swP1Tag = swP1Idx >= 0 ? ('LAN1 ↔ P' + swPorts[swP1Idx].port_num + ' · ' + (p1Lan1.speed_label || '2.5G')) : ('LAN1 · ' + (p1Lan1.speed_label || '2.5G'));
 
-		// Curved connection paths
-		addCurve('M 215 58 L 215 104', !!p0Pon.link_up, '');
-		addCurve('M 785 58 L 785 104', !!p1Pon.link_up, '');
-		addCurve('M 395 140 L 605 140', !!(p0.online && p1.online), 'is-vrrp');
-		addCurve('M 260 176 C 260 204, ' + swP0X + ' 188, ' + swP0X + ' 216', !!p0Lan1.up, '');
-		addCurve('M 740 176 C 740 204, ' + swP1X + ' 188, ' + swP1X + ' 216', !!p1Lan1.up, '');
+		// Tier 1->2 & 2->3 paths
+		addCurve('M 215 62 L 215 106', !!p0Pon.link_up, '');
+		addCurve('M 785 62 L 785 106', !!p1Pon.link_up, '');
+		addCurve('M 395 144 L 605 144', !!(p0.online && p1.online), 'is-vrrp');
+		addCurve('M 260 182 C 260 208, ' + swP0X + ' 192, ' + swP0X + ' 220', !!p0Lan1.up, '');
+		addCurve('M 740 182 C 740 208, ' + swP1X + ' 192, ' + swP1X + ' 220', !!p1Lan1.up, '');
 
-		// Tier 1: OLT Nodes
+		// Tier 3->4 downstream branches (Switch P1, P3 & EasyTier mesh)
+		var p1Sw = swPorts.find(function(sp) { return sp.port_num === 1; });
+		var p3Sw = swPorts.find(function(sp) { return sp.port_num === 3; });
+		var p1PortX = 210 + 16 + 0 * 92 + 42;
+		var p3PortX = 210 + 16 + 2 * 92 + 42;
+		addCurve('M ' + p1PortX + ' 326 C ' + p1PortX + ' 346, 175 336, 175 352', !!(p1Sw && p1Sw.up), '');
+		addCurve('M ' + p3PortX + ' 326 C ' + p3PortX + ' 346, 500 338, 500 352', !!(p3Sw && p3Sw.up), '');
+		if (hasEt)
+			addCurve('M 120 182 C 120 275, 825 270, 825 352', true, 'is-vrrp');
+
+		// Tier 1: OLT Nodes (with optical RX/TX telemetry)
 		function drawOltCard(x, y, title, sub, state, active) {
 			var tone = active ? 'is-ok' : 'is-warn';
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')', filter: 'url(#mfTopoShadow)' });
-			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 310, height: 52, rx: 14, class: 'mf-topo-node ' + tone }));
-			drawFiberIcon(g, 10, 9, active);
-			var t1 = svgNode('text', { x: 54, y: 23, class: 'mf-topo-node-title' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 326, height: 56, rx: 14, class: 'mf-topo-node ' + tone }));
+			drawFiberIcon(g, 11, 11, active);
+			var t1 = svgNode('text', { x: 54, y: 24, class: 'mf-topo-node-title' });
 			t1.textContent = title;
-			var t2 = svgNode('text', { x: 54, y: 40, class: 'mf-topo-node-sub' });
+			var t2 = svgNode('text', { x: 54, y: 42, class: 'mf-topo-node-sub' });
 			t2.textContent = sub;
 			g.appendChild(t1);
 			g.appendChild(t2);
 			var bw = 46;
-			g.appendChild(svgNode('rect', { x: 310 - bw - 12, y: 15, width: bw, height: 22, rx: 11, class: 'mf-topo-badge ' + tone }));
-			var tb = svgNode('text', { x: 310 - bw / 2 - 12, y: 29.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + tone });
+			g.appendChild(svgNode('rect', { x: 326 - bw - 12, y: 17, width: bw, height: 22, rx: 11, class: 'mf-topo-badge ' + tone }));
+			var tb = svgNode('text', { x: 326 - bw / 2 - 12, y: 31.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + tone });
 			tb.textContent = state || '—';
 			g.appendChild(tb);
 			svg.appendChild(g);
 		}
-		drawOltCard(60, 6, '联通 OLT · ' + (p0Pon.olt_vendor || 'HWTC'), 'XGPON 光纤 · ONU #' + (p0Pon.onu_id != null ? p0Pon.onu_id : '—'), p0Pon.ploam_state, !!p0Pon.link_up);
-		drawOltCard(630, 6, '移动 OLT · ' + (p1Pon.olt_vendor || 'ZTEG'), 'XGPON 光纤 · ONU #' + (p1Pon.onu_id != null ? p1Pon.onu_id : '—'), p1Pon.ploam_state, !!p1Pon.link_up);
+		var p0OptStr = (p0Pon.optical && p0Pon.optical.rx_dbm != null) ? (' · Rx ' + p0Pon.optical.rx_dbm + 'dBm') : '';
+		var p1OptStr = (p1Pon.optical && p1Pon.optical.rx_dbm != null) ? (' · Rx ' + p1Pon.optical.rx_dbm + 'dBm') : '';
+		drawOltCard(52, 6, '联通 OLT · ' + (p0Pon.olt_vendor || 'HWTC'), 'XGPON · ONU #' + (p0Pon.onu_id != null ? p0Pon.onu_id : '—') + p0OptStr, p0Pon.ploam_state, !!p0Pon.link_up);
+		drawOltCard(622, 6, '移动 OLT · ' + (p1Pon.olt_vendor || 'ZTEG'), 'XGPON · ONU #' + (p1Pon.onu_id != null ? p1Pon.onu_id : '—') + p1OptStr, p1Pon.ploam_state, !!p1Pon.link_up);
 
 		// Tier 2: Router Cards
 		function drawRouterCard(x, y, title, sub, badge, tone) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')', filter: 'url(#mfTopoShadow)' });
-			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 360, height: 72, rx: 16, class: 'mf-topo-node ' + tone }));
-			g.appendChild(svgNode('rect', { x: 0, y: 14, width: 4, height: 44, rx: 2, class: 'mf-topo-accent ' + tone }));
-			drawRouterIcon(g, 14, 15, tone);
-			var t1 = svgNode('text', { x: 66, y: 31, class: 'mf-topo-node-title' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 360, height: 76, rx: 16, class: 'mf-topo-node ' + tone }));
+			g.appendChild(svgNode('rect', { x: 0, y: 14, width: 4, height: 48, rx: 2, class: 'mf-topo-accent ' + tone }));
+			drawRouterIcon(g, 14, 17, tone);
+			var t1 = svgNode('text', { x: 66, y: 32, class: 'mf-topo-node-title' });
 			t1.textContent = title;
-			var t2 = svgNode('text', { x: 66, y: 51, class: 'mf-topo-node-sub' });
+			var t2 = svgNode('text', { x: 66, y: 53, class: 'mf-topo-node-sub' });
 			t2.textContent = sub;
 			g.appendChild(t1);
 			g.appendChild(t2);
@@ -3621,77 +3809,107 @@ function mount(root, api) {
 			g.appendChild(tb);
 			svg.appendChild(g);
 		}
-		var p0St = (p0.ha && p0.ha.state_name) || '—';
-		var p1St = (p1.ha && p1.ha.state_name) || '—';
-		var p0Sub = p0.ip + (p0.memory ? (' · 常驻 ' + (p0.memory.resident_kb / 1024).toFixed(0) + 'MB') : '') + (p0St === 'MASTER' ? ' · VIP .1' : '');
-		var p1Sub = p1.ip + (p1.memory ? (' · 常驻 ' + (p1.memory.resident_kb / 1024).toFixed(0) + 'MB') : '') + (p1St === 'MASTER' ? ' · VIP .1' : '');
-		drawRouterCard(35, 104, '#1 主光猫 · ' + (p0.hostname || 'PT1500-UNICOM'), p0Sub, p0St, p0St === 'MASTER' ? 'is-ok' : 'is-info');
-		drawRouterCard(605, 104, '#2 备光猫 · ' + (p1.hostname || 'PT1500-CMCC'), p1Sub, p1St, p1St === 'MASTER' ? 'is-ok' : 'is-info');
+		var p0St = (p0.ha && p0.ha.state_name) || (p0.online ? '在线' : '离线');
+		var p1St = (p1.ha && p1.ha.state_name) || (p1.online ? '在线' : '离线');
+		var p0Sub = p0.ip + (p0.memory ? (' · 常驻 ' + (p0.memory.resident_kb / 1024).toFixed(0) + 'MB') : '') + (p0St === 'MASTER' ? ' · VIP .1' : '') + (p0Pon.optical && p0Pon.optical.temp_c != null ? (' · ' + p0Pon.optical.temp_c + '℃') : '');
+		var p1Sub = p1.ip + (p1.memory ? (' · 常驻 ' + (p1.memory.resident_kb / 1024).toFixed(0) + 'MB') : '') + (p1St === 'MASTER' ? ' · VIP .1' : '') + (p1Pon.optical && p1Pon.optical.temp_c != null ? (' · ' + p1Pon.optical.temp_c + '℃') : '');
+		drawRouterCard(35, 106, '#1 主光猫 · ' + (p0.hostname || 'PT1500-UNICOM'), p0Sub, p0St, p0St === 'MASTER' ? 'is-ok' : 'is-info');
+		drawRouterCard(605, 106, '#2 备光猫 · ' + (p1.hostname || 'PT1500-CMCC'), p1Sub, p1St, p1St === 'MASTER' ? 'is-ok' : (p1.online ? 'is-info' : 'is-warn'));
 
-		// Tier 3: Switch Chassis Card with 6 visual ports
+		// Tier 3: Switch Chassis Card with 6 visual ports & live rates
 		var swInfo = (sw && sw.info) || {};
 		var swTone = (sw && sw.online) ? 'is-ok' : 'is-warn';
-		var swG = svgNode('g', { transform: 'translate(220, 216)', filter: 'url(#mfTopoShadow)' });
-		swG.appendChild(svgNode('rect', { x: 0, y: 0, width: 560, height: 104, rx: 16, class: 'mf-topo-node ' + swTone }));
-		swG.appendChild(svgNode('rect', { x: 0, y: 14, width: 4, height: 76, rx: 2, class: 'mf-topo-accent ' + swTone }));
+		var swRxSum = 0, swTxSum = 0;
+		swPorts.forEach(function(sp) { if (sp.up) { swRxSum += (sp.rx_bps || 0); swTxSum += (sp.tx_bps || 0); } });
+		var swG = svgNode('g', { transform: 'translate(210, 220)', filter: 'url(#mfTopoShadow)' });
+		swG.appendChild(svgNode('rect', { x: 0, y: 0, width: 580, height: 106, rx: 16, class: 'mf-topo-node ' + swTone }));
+		swG.appendChild(svgNode('rect', { x: 0, y: 14, width: 4, height: 78, rx: 2, class: 'mf-topo-accent ' + swTone }));
 		drawSwitchIcon(swG, 14, 12, !!(sw && sw.online));
 		var swT1 = svgNode('text', { x: 66, y: 29, class: 'mf-topo-node-title' });
 		swT1.textContent = '核心交换机 · ' + (swInfo.hw_ver || 'SWGT024 V2.0');
 		var swT2 = svgNode('text', { x: 66, y: 47, class: 'mf-topo-node-sub' });
-		swT2.textContent = (swInfo.ip_address || '192.168.1.99') + ' · 4×2.5G RJ45 + 2×10G SFP+';
+		swT2.textContent = (swInfo.ip_address || '192.168.1.99') + ' · 4×2.5G + 2×10G SFP+' + ((swRxSum > 0 || swTxSum > 0) ? (' · 总吞吐 ↓' + formatBpsCompact(swRxSum) + ' ↑' + formatBpsCompact(swTxSum)) : '');
 		swG.appendChild(swT1);
 		swG.appendChild(swT2);
-		swG.appendChild(svgNode('rect', { x: 496, y: 14, width: 50, height: 22, rx: 11, class: 'mf-topo-badge ' + swTone }));
-		var swB = svgNode('text', { x: 521, y: 28.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + swTone });
+		swG.appendChild(svgNode('rect', { x: 516, y: 14, width: 50, height: 22, rx: 11, class: 'mf-topo-badge ' + swTone }));
+		var swB = svgNode('text', { x: 541, y: 28.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + swTone });
 		swB.textContent = (sw && sw.online) ? '在线' : '离线';
 		swG.appendChild(swB);
 
-		// 6 visual port sockets inside Switch Chassis
 		swPorts.slice(0, 6).forEach(function(sp, i) {
-			var px = 18 + i * 88;
+			var px = 16 + i * 92;
 			var pKey = 'sw99:P' + sp.port_num;
 			var customLbl = peerMap[pKey] || sp.detected_peer || '';
 			var cls = !sp.enabled ? 'is-off' : (sp.up ? 'is-ok' : 'is-down');
-			swG.appendChild(svgNode('rect', { x: px, y: 60, width: 80, height: 34, rx: 7, class: 'mf-topo-swp ' + cls }));
-			// RJ45 / SFP mini notch
-			swG.appendChild(svgNode('rect', { x: px + 6, y: 66, width: 12, height: 9, rx: 2, class: 'mf-topo-sw-jack ' + cls }));
-			var pt1 = svgNode('text', { x: px + 23, y: 74, class: 'mf-topo-swp-txt' });
+			swG.appendChild(svgNode('rect', { x: px, y: 60, width: 84, height: 36, rx: 8, class: 'mf-topo-swp ' + cls }));
+			swG.appendChild(svgNode('rect', { x: px + 6, y: 66, width: 11, height: 9, rx: 2, class: 'mf-topo-sw-jack ' + cls }));
+			var pt1 = svgNode('text', { x: px + 22, y: 74, class: 'mf-topo-swp-txt' });
 			pt1.textContent = 'P' + sp.port_num + ' ' + (sp.up ? sp.speed_label : (sp.enabled ? '断' : '禁'));
-			var pt2 = svgNode('text', { x: px + 40, y: 87, 'text-anchor': 'middle', class: 'mf-topo-swp-sub' });
-			pt2.textContent = customLbl ? customLbl.slice(0, 6) : (sp.is_sfp ? 'SFP+' : 'RJ45');
+			var pt2 = svgNode('text', { x: px + 42, y: 88, 'text-anchor': 'middle', class: 'mf-topo-swp-sub' });
+			var rateMini = (sp.up && (sp.rx_bps || 0) >= 1024) ? ('↓' + formatBpsCompact(sp.rx_bps)) : '';
+			pt2.textContent = customLbl ? customLbl.slice(0, 7) : (rateMini || (sp.is_sfp ? 'SFP+' : 'RJ45'));
 			swG.appendChild(pt1);
 			swG.appendChild(pt2);
 		});
 		svg.appendChild(swG);
 
-		// Connection dots & labels
-		addPortDot(215, 58, !!p0Pon.link_up);
-		addPortDot(215, 104, !!p0Pon.link_up);
-		addPortDot(785, 58, !!p1Pon.link_up);
-		addPortDot(785, 104, !!p1Pon.link_up);
-		addPortDot(260, 176, !!p0Lan1.up);
-		addPortDot(swP0X, 216, !!p0Lan1.up);
-		addPortDot(740, 176, !!p1Lan1.up);
-		addPortDot(swP1X, 216, !!p1Lan1.up);
+		// Tier 4: Downstream LAN Groups & EasyTier Overlay Mesh
+		function drawLeafCard(x, y, w, kind, title, sub, active) {
+			var tone = active ? 'is-info' : 'is-warn';
+			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')', filter: 'url(#mfTopoShadow)' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: w, height: 46, rx: 12, class: 'mf-topo-node ' + tone }));
+			drawLeafIcon(g, 9, 7, kind, active);
+			var t1 = svgNode('text', { x: 48, y: 20, class: 'mf-topo-node-title' });
+			t1.textContent = title;
+			var t2 = svgNode('text', { x: 48, y: 36, class: 'mf-topo-node-sub' });
+			t2.textContent = sub;
+			g.appendChild(t1);
+			g.appendChild(t2);
+			svg.appendChild(g);
+		}
+		var p1Peer = (p1Sw && (peerMap['sw99:P1'] || p1Sw.detected_peer)) || '有线接入 A';
+		var p3Peer = (p3Sw && (peerMap['sw99:P3'] || p3Sw.detected_peer)) || '核心主机群';
+		var p1Sub = p1Sw && p1Sw.up ? ('P1 · ↓' + formatBpsCompact(p1Sw.rx_bps) + ' ↑' + formatBpsCompact(p1Sw.tx_bps)) : 'P1 离线';
+		var p3Sub = p3Sw && p3Sw.up ? ('P3 · ↓' + formatBpsCompact(p3Sw.rx_bps) + ' ↑' + formatBpsCompact(p3Sw.tx_bps)) : 'P3 离线';
+		drawLeafCard(35, 352, 280, 'lan', '下联群组 · ' + p1Peer, p1Sub, !!(p1Sw && p1Sw.up));
+		drawLeafCard(360, 352, 280, 'lan', '下联核心 · ' + p3Peer, p3Sub, !!(p3Sw && p3Sw.up));
+		if (hasEt) {
+			var etPeers = easytier.peers || [];
+			var etMain = etPeers.find(function(ep) { return ep.ipv4 === '10.144.144.2'; }) || etPeers[0];
+			var etSub = (easytier.self_ip || '10.144.144.5') + ' · ' + etPeers.length + ' 节点' + (etMain && etMain.lat_ms != null ? (' · 办公室 ' + Math.round(etMain.lat_ms) + 'ms') : '');
+			drawLeafCard(685, 352, 280, 'mesh', 'EasyTier 异地组网 (et0)', etSub, true);
+		}
 
-		var p0PonRate = p0PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p0PonPort.rx_bps)) : (p0PonPort.speed_label || 'XGPON');
-		var p1PonRate = p1PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p1PonPort.rx_bps)) : (p1PonPort.speed_label || 'XGPON');
-		addEdgeTag(215, 81, 'PON ' + p0PonRate, !!p0Pon.link_up);
-		addEdgeTag(785, 81, 'PON ' + p1PonRate, !!p1Pon.link_up);
-		addEdgeTag(500, 140, 'VRRP ' + (p1.rtt_ms != null ? (p1.rtt_ms.toFixed(1) + 'ms') : '心跳'), !!(p0.online && p1.online));
-		addEdgeTag(Math.round((260 + swP0X) / 2), 196, swP0Tag, !!p0Lan1.up);
-		addEdgeTag(Math.round((740 + swP1X) / 2), 196, swP1Tag, !!p1Lan1.up);
+		// Connection dots & live throughput tags
+		addPortDot(215, 62, !!p0Pon.link_up);
+		addPortDot(215, 106, !!p0Pon.link_up);
+		addPortDot(785, 62, !!p1Pon.link_up);
+		addPortDot(785, 106, !!p1Pon.link_up);
+		addPortDot(260, 182, !!p0Lan1.up);
+		addPortDot(swP0X, 220, !!p0Lan1.up);
+		addPortDot(740, 182, !!p1Lan1.up);
+		addPortDot(swP1X, 220, !!p1Lan1.up);
+
+		var p0PonRate = p0PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p0PonPort.rx_bps) + ' ↑' + formatBpsCompact(p0PonPort.tx_bps)) : (p0PonPort.speed_label || 'XGPON');
+		var p1PonRate = p1PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p1PonPort.rx_bps) + ' ↑' + formatBpsCompact(p1PonPort.tx_bps)) : (p1PonPort.speed_label || 'XGPON');
+		addEdgeTag(215, 84, p0PonRate, !!p0Pon.link_up);
+		addEdgeTag(785, 84, p1PonRate, !!p1Pon.link_up);
+		addEdgeTag(500, 144, 'VRRP ' + (p1.rtt_ms != null ? (p1.rtt_ms.toFixed(1) + 'ms') : '心跳'), !!(p0.online && p1.online));
+		addEdgeTag(Math.round((260 + swP0X) / 2), 200, swP0Tag, !!p0Lan1.up);
+		addEdgeTag(Math.round((740 + swP1X) / 2), 200, swP1Tag, !!p1Lan1.up);
 
 		return svg;
 	}
 	function updateClusterAndSwitch(s) {
-		var hasHaOrPon = !!(s.ha || s.pon || (s.mwan3 && Array.isArray(s.mwan3.interfaces) && s.mwan3.interfaces.length) || s.qos_audit);
+		var hasHaOrPon = !!(s.ha || s.pon || (s.mwan3 && Array.isArray(s.mwan3.interfaces) && s.mwan3.interfaces.length) || s.qos_audit || s.easytier);
 		var hasSwitch = !!(s.switch_panel && (s.switch_panel.url || (s.switch_panel.ports && s.switch_panel.ports.length)));
 		var peerPortGroups = (s.ha && Array.isArray(s.ha.peers))
 			? s.ha.peers.filter(function(p) { return Array.isArray(p.ports) && p.ports.length; })
 			: [];
 		var hasAnyPortsCard = hasSwitch || peerPortGroups.length > 0;
 		ui.rowCluster.style.display = (hasHaOrPon || hasAnyPortsCard) ? '' : 'none';
+		if (hasAnyPortsCard && (!s.usb_ports || !s.usb_ports.length))
+			ui.portsCard.style.display = 'none';
 
 		if (!hasHaOrPon) {
 			ui.haCard.style.display = 'none';
@@ -3727,49 +3945,76 @@ function mount(root, api) {
 				if (Array.isArray(ha.peers) && ha.peers.length) {
 					var peerNodes = ha.peers.map(function(p, idx) {
 						var roleLabel = idx === 0 ? '#1 主光猫' : (idx === 1 ? '#2 备光猫' : ('节点 ' + (idx + 1)));
-						var badgeTxt = p.is_self ? '本机' : (p.online ? (p.rtt_ms != null ? p.rtt_ms.toFixed(1) + 'ms' : '在线') : '离线');
+						var hostLabel = p.hostname || (idx === 0 ? 'PT1500-UNICOM' : 'PT1500-CMCC');
+						var badgeTxt = p.is_self ? '本机' : (p.online ? (p.rtt_ms != null ? p.rtt_ms.toFixed(1) + ' ms' : '在线') : '离线');
 						var link = el('a', 'mf-ha-peer-link', '管理 ↗');
 						link.href = 'http://' + p.ip;
 						link.target = '_blank';
 						link.rel = 'noreferrer';
 						var stateStr = (p.ha && p.ha.state_name) ? p.ha.state_name : (p.online ? '在线' : '离线');
-						var memStr = (p.memory && p.memory.resident_kb != null) ? ((p.memory.resident_kb / 1024).toFixed(0) + 'MB') : '';
-						var subStr = p.ip + (memStr ? (' · ' + memStr) : '') + ' · ' + badgeTxt;
+						var memStr = (p.memory && p.memory.resident_kb != null) ? ('常驻 ' + (p.memory.resident_kb / 1024).toFixed(0) + 'MB') : '';
+						var upStr = p.uptime ? ('运行 ' + formatUptime(p.uptime)) : '';
+						var ponOpt = p.pon && p.pon.optical;
+						var optStr = (p.pon && p.pon.ploam_state ? ('PON ' + p.pon.ploam_state) : '') +
+							(ponOpt && ponOpt.rx_dbm != null ? (' · Rx ' + ponOpt.rx_dbm + 'dBm') : '') +
+							(ponOpt && ponOpt.tx_dbm != null ? (' / Tx +' + ponOpt.tx_dbm + 'dBm') : '') +
+							(ponOpt && ponOpt.temp_c != null ? (' · ' + ponOpt.temp_c + '℃') : '');
 						return add(el('div', 'mf-ha-peer-card ' + (stateStr === 'MASTER' ? 'is-master' : (p.online ? 'is-online' : 'is-offline'))), [
 							add(el('div', 'mf-ha-peer-top'), [
 								add(el('span', 'mf-ha-peer-left'), [
 									el('i', 'mf-dot ' + (p.online ? 'is-up' : 'is-down')),
-									el('strong', 'mf-ha-peer-name', roleLabel)
+									el('strong', 'mf-ha-peer-name', roleLabel + ' · ' + hostLabel)
 								]),
-								el('span', 'mf-ha-peer-badge ' + (stateStr === 'MASTER' ? 'is-ok' : (p.online ? 'is-self' : 'is-down')), stateStr)
+								add(el('span', 'mf-ha-peer-badges'), [
+									el('span', 'mf-ha-peer-badge ' + (p.is_self ? 'is-self' : (p.online ? 'is-ok' : 'is-down')), badgeTxt),
+									el('span', 'mf-ha-peer-badge ' + (stateStr === 'MASTER' ? 'is-ok' : (p.online ? 'is-info' : 'is-down')), stateStr)
+								])
 							]),
 							add(el('div', 'mf-ha-peer-bot'), [
-								el('span', 'mf-note', subStr),
+								el('span', 'mf-note', [p.ip, memStr, upStr].filter(Boolean).join(' · ')),
 								link
-							])
+							]),
+							optStr ? el('div', 'mf-note mf-ha-peer-opt', optStr) : null
 						]);
 					});
-					col1Items.push(add(el('div', 'mf-ha-peers-2col'), peerNodes));
+					col1Items.push(add(el('div', 'mf-ha-peers-stack'), peerNodes));
 				}
 				cols.push(add(el('div', 'mf-ha-col'), col1Items));
 			}
 
 			if (s.mwan3 && Array.isArray(s.mwan3.interfaces) && s.mwan3.interfaces.length) {
+				var wanByName = {};
+				(s.wans || []).forEach(function(w) { if (w && w.name) wanByName[w.name] = w; });
+				var polWeights = {};
+				var polObj = (s.mwan3 && s.mwan3.policies) || {};
+				var mainPol = polObj.balanced || polObj[Object.keys(polObj)[0]] || [];
+				if (Array.isArray(mainPol)) {
+					mainPol.forEach(function(m) { if (m && m.interface) polWeights[m.interface] = m.percent; });
+				}
+
 				var mwanItems = s.mwan3.interfaces.map(function(mi) {
 					var cls = mi.up ? 'is-up' : 'is-down';
-					var line1 = mi.up ? ('在线 ' + formatUptime(mi.online)) : '离线';
-					var line2Parts = [];
-					if (mi.score != null) line2Parts.push('评分 ' + mi.score);
-					if (mi.track_total > 0) line2Parts.push('探测 ' + mi.track_up + '/' + mi.track_total);
+					var wi = wanByName[mi.name];
+					var rateStr = (wi && wi.rate && wi.rate.rx != null) ? ('↓' + formatBpsCompact(wi.rate.rx * 8) + ' ↑' + formatBpsCompact(wi.rate.tx * 8)) : '';
+					var latStr = (wi && wi.gateway_latency_ms != null) ? ((wi.gateway_latency_ms < 1 ? '<1' : Math.round(wi.gateway_latency_ms)) + 'ms') : '';
+					var wtPct = polWeights[mi.name];
+					var metaParts = [mi.up ? ('在线 ' + formatUptime(mi.online)) : '离线'];
+					if (mi.score != null) metaParts.push('评分 ' + mi.score);
+					if (mi.track_total > 0) metaParts.push('探测 ' + mi.track_up + '/' + mi.track_total);
+					if (latStr) metaParts.push('延迟 ' + latStr);
 					return add(el('div', 'mf-mwan-item ' + cls), [
 						add(el('div', 'mf-mwan-top'), [
 							add(el('span', 'mf-ha-peer-left'), [
 								el('i', 'mf-dot ' + cls),
-								el('strong', '', mi.name)
+								el('strong', '', mi.name),
+								wtPct != null ? el('span', 'mf-sw-type', '权重 ' + wtPct + '%') : null
 							]),
-							el('span', 'mf-ha-peer-badge ' + (mi.up ? 'is-ok' : 'is-down'), mi.up ? '在线' : '离线')
+							add(el('span', 'mf-ha-peer-badges'), [
+								rateStr ? el('span', 'mf-mwan-rate', rateStr) : null,
+								el('span', 'mf-ha-peer-badge ' + (mi.up ? 'is-ok' : 'is-down'), mi.up ? '在线' : '离线')
+							])
 						]),
-						el('div', 'mf-note', line1 + (line2Parts.length ? (' · ' + line2Parts.join(' · ')) : ''))
+						el('div', 'mf-note', metaParts.join(' · '))
 					]);
 				});
 				cols.push(add(el('div', 'mf-ha-col'), [
@@ -3781,37 +4026,57 @@ function mount(root, api) {
 				]));
 			}
 
-			if (s.qos_audit) {
+			if (s.qos_audit || s.easytier) {
 				var qa = s.qos_audit;
-				var qaTags = [
-					el('span', 'mf-ha-peer-badge ' + (qa.global_enabled ? 'is-ok' : 'is-off'), '硬件流控 ' + (qa.global_enabled ? '开' : '关')),
-					el('span', 'mf-ha-peer-badge ' + (qa.dpi_enabled ? 'is-ok' : 'is-off'), 'DPI 分类 ' + (qa.dpi_enabled ? '开' : '关')),
-					el('span', 'mf-ha-peer-badge ' + (qa.dos_enabled ? 'is-ok' : 'is-off'), 'ASIC DoS ' + (qa.dos_enabled ? '开' : '关')),
-					el('span', 'mf-ha-peer-badge ' + (qa.audit_enabled ? 'is-info' : 'is-off'), '流量审计 ' + (qa.audit_enabled ? '开' : '关'))
-				];
-				var qaStats = [];
-				if (qa.kmod_loaded) {
-					qaStats.push('规则 ' + qa.dom_rules + ' / ' + qa.apps_count + ' 应用');
-					qaStats.push('追踪流 ' + qa.flows_tracked);
-					qaStats.push('审计 ' + qa.audit_events);
-					var hitSum = (qa.bt_hits || 0) + (qa.elephant_hits || 0) + (qa.pps_guard_hits || 0) + (qa.blocked_flows || 0);
-					if (hitSum > 0) qaStats.push('策略命中 ' + hitSum);
-				}
-				var qosUrl = (typeof L !== 'undefined' && L.url) ? L.url('admin/network/rtl9617c_qos_v2') : '/cgi-bin/luci/admin/network/rtl9617c_qos_v2';
-				var auditUrl = (typeof L !== 'undefined' && L.url) ? L.url('admin/network/rtl9617c_audit') : '/cgi-bin/luci/admin/network/rtl9617c_audit';
-				cols.push(add(el('div', 'mf-qos-strip'), [
-					add(el('div', 'mf-qos-strip-left'), [
-						el('span', 'mf-ha-subtitle', '流控与安全审计'),
-						add(el('div', 'mf-qos-tags'), qaTags)
-					]),
-					add(el('div', 'mf-qos-strip-right'), [
-						qaStats.length ? el('span', 'mf-note', qaStats.join(' · ')) : null,
-						add(el('div', 'mf-qos-links'), [
-							el('a', { class: 'mf-ha-open', href: qosUrl }, '流控面板 ↗'),
-							el('a', { class: 'mf-ha-open', href: auditUrl }, '审计日志 ↗')
+				var qosPanelChildren = [];
+				if (qa) {
+					var qaTags = [
+						el('span', 'mf-ha-peer-badge ' + (qa.global_enabled ? 'is-ok' : 'is-off'), '硬件流控 ' + (qa.global_enabled ? '开' : '关')),
+						el('span', 'mf-ha-peer-badge ' + (qa.dpi_enabled ? 'is-ok' : 'is-off'), 'DPI 分类 ' + (qa.dpi_enabled ? '开' : '关')),
+						el('span', 'mf-ha-peer-badge ' + (qa.dos_enabled ? 'is-ok' : 'is-off'), 'ASIC DoS ' + (qa.dos_enabled ? '开' : '关')),
+						el('span', 'mf-ha-peer-badge ' + (qa.audit_enabled ? 'is-info' : 'is-off'), '流量审计 ' + (qa.audit_enabled ? '开' : '关'))
+					];
+					var qaStats = [];
+					if (qa.kmod_loaded) {
+						qaStats.push('规则 ' + qa.dom_rules + ' / ' + qa.apps_count + ' 应用');
+						qaStats.push('追踪流 ' + qa.flows_tracked);
+						qaStats.push('已分类 ' + qa.flows_classified);
+						qaStats.push('审计 ' + qa.audit_events);
+						qaStats.push('大象流 ' + (qa.elephant_hits || 0) + ' · BT ' + (qa.bt_hits || 0) + ' · PPS ' + (qa.pps_guard_hits || 0));
+					}
+					var qosUrl = (typeof L !== 'undefined' && L.url) ? L.url('admin/network/rtl9617c_qos_v2') : '/cgi-bin/luci/admin/network/rtl9617c_qos_v2';
+					var auditUrl = (typeof L !== 'undefined' && L.url) ? L.url('admin/network/rtl9617c_audit') : '/cgi-bin/luci/admin/network/rtl9617c_audit';
+					qosPanelChildren.push(add(el('div', 'mf-qos-head-row'), [
+						add(el('div', 'mf-qos-strip-left'), [
+							el('span', 'mf-ha-subtitle', '流控与安全审计'),
+							add(el('div', 'mf-qos-tags'), qaTags)
+						]),
+						add(el('div', 'mf-qos-strip-right'), [
+							qaStats.length ? el('span', 'mf-note', qaStats.join(' · ')) : null,
+							add(el('div', 'mf-qos-links'), [
+								el('a', { class: 'mf-ha-open', href: qosUrl }, '流控面板 ↗'),
+								el('a', { class: 'mf-ha-open', href: auditUrl }, '审计日志 ↗')
+							])
 						])
-					])
-				]));
+					]));
+					if (Array.isArray(qa.top_apps) && qa.top_apps.length) {
+						qosPanelChildren.push(add(el('div', 'mf-qos-subpills'), [
+							el('span', 'mf-note', '热门应用识别：')
+						].concat(qa.top_apps.slice(0, 6).map(function(ap) {
+							return el('span', 'mf-mini-chip', ap.name + ' · ' + core.bytes(ap.bytes));
+						}))));
+					}
+				}
+				if (s.easytier && Array.isArray(s.easytier.peers) && s.easytier.peers.length) {
+					qosPanelChildren.push(add(el('div', 'mf-qos-subpills'), [
+						el('span', 'mf-note', 'EasyTier 组网 (' + (s.easytier.self_ip || 'et0') + ')：')
+					].concat(s.easytier.peers.map(function(ep) {
+						var latT = ep.lat_ms != null ? (' ' + Math.round(ep.lat_ms) + 'ms') : '';
+						var protoT = ep.tunnel_proto && ep.tunnel_proto !== '-' ? (' ' + ep.tunnel_proto) : '';
+						return el('span', 'mf-mini-chip is-et', (ep.hostname || ep.ipv4) + (ep.ipv4 ? (' (' + ep.ipv4 + ')') : '') + latT + protoT);
+					}))));
+				}
+				cols.push(add(el('div', 'mf-qos-strip'), qosPanelChildren));
 			}
 
 			ui.haBody.replaceChildren.apply(ui.haBody, cols);
@@ -3834,7 +4099,7 @@ function mount(root, api) {
 				ui.switchOpenLink.style.display = 'none';
 			}
 
-			ui.topoSvgWrap.replaceChildren(renderTopologySvg((s.ha && s.ha.peers) || [], sw, peerMap));
+			ui.topoSvgWrap.replaceChildren(renderTopologySvg((s.ha && s.ha.peers) || [], sw, peerMap, s.easytier, s));
 
 			var groups = [];
 			function makePortRow(devKey, portId, portTitle, typeLabel, speedLabel, up, disabled, rxBps, txBps, rxBytes, txBytes, peerPon, detectedPeer) {
@@ -3846,6 +4111,9 @@ function mount(root, api) {
 					: (disabled ? '已禁用' : '未连接');
 				var totalTxt = (rxBytes != null && txBytes != null)
 					? ('收 ' + core.bytes(rxBytes) + ' · 发 ' + core.bytes(txBytes))
+					: '';
+				var optExtra = (portId === 'pon0' && peerPon && peerPon.optical && peerPon.optical.rx_dbm != null)
+					? (' · 光强 ' + peerPon.optical.rx_dbm + 'dBm')
 					: '';
 
 				var peerBtn = el('button', 'mf-port-peer-btn' + (peerText ? ' has-peer' : ''), peerText ? ('→ ' + peerText) : '+ 标注连接');
@@ -3872,7 +4140,7 @@ function mount(root, api) {
 					]),
 					showFoot ? add(el('div', 'mf-topo-port-foot'), [
 						el('span', 'mf-sw-rate', rateTxt),
-						el('span', 'mf-note', totalTxt)
+						el('span', 'mf-note', totalTxt + optExtra)
 					]) : null
 				]);
 			}

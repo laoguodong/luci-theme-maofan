@@ -6,7 +6,7 @@ import { sample_conntrack_flow, prune_conntrack_flows } from './conntrack-accoun
 import { discover_wans, sample_wan_counters } from './wan.uc';
 import { query_wireless } from './wifi.uc';
 import { canon_ip } from './iputil.uc';
-import { read_keepalived, read_pon, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch } from './topo_ext.uc';
+import { read_keepalived, read_pon, read_local_ports, get_local_ips, probe_ha_peers, fetch_switch, read_easytier } from './topo_ext.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const HISTORY_TMP = '/tmp/maofan-history.json.new';
@@ -214,6 +214,7 @@ let wan_names = [];
 let wan_sig = '';
 let wan_up_devices = [];
 let wan_samples = [];
+let wan_samples_by_iface = {};
 let wan_latest = null;
 let wan_rates = {};
 let prev_wan_counters = {};
@@ -829,6 +830,19 @@ if (existing) {
 				push(wan_samples, [pt[0], pt[1], pt[2]]);
 		}
 	}
+	if (type(existing.wan_samples_by_iface) == 'object') {
+		let cutoff = time() - history_seconds;
+		for (let wn, arr in existing.wan_samples_by_iface) {
+			if (type(arr) == 'array') {
+				let kept = [];
+				for (let pt in arr) {
+					if (type(pt) == 'array' && length(pt) >= 3 && pt[0] >= cutoff)
+						push(kept, [pt[0], pt[1], pt[2]]);
+				}
+				wan_samples_by_iface[wn] = kept;
+			}
+		}
+	}
 	if (type(existing.devices) == 'object') {
 		let now_ts = time();
 		for (let mac, item in existing.devices) {
@@ -876,6 +890,7 @@ function write_history(now, mono, primary_name) {
 		wan_rates: wan_rates,
 		wan_latest: wan_latest,
 		wan_samples: wan_samples,
+		wan_samples_by_iface: wan_samples_by_iface,
 		accounting_source: accounting_source,
 		device_interval: ct_live_ready ? ct_live_interval : (accounting_source == 'conntrack' ? CT_DEVICE_INTERVAL : DEVICE_INTERVAL),
 		device_updated: device_updated,
@@ -903,6 +918,7 @@ while (running) {
 	let primary = wan_info.primary;
 	if (wan_sig != null && wan_info.signature != wan_sig) {
 		wan_samples = [];
+		wan_samples_by_iface = {};
 		wan_latest = null;
 		prev_wan_counters = {};
 	}
@@ -940,6 +956,14 @@ while (running) {
 		if (res.has_sample) {
 			wan_latest = { time: now, rx: res.total_rx_rate, tx: res.total_tx_rate };
 			push(wan_samples, [now, res.total_rx_rate, res.total_tx_rate]);
+			for (let w in wan_info.wans) {
+				if (w.up && w.device && res.per_dev[w.device]) {
+					let r = res.per_dev[w.device];
+					if (!wan_samples_by_iface[w.name])
+						wan_samples_by_iface[w.name] = [];
+					push(wan_samples_by_iface[w.name], [now, r.rx, r.tx]);
+				}
+			}
 
 			// Accumulate whole-home WAN hourly & daily totals
 			let lt_now = localtime(now);
@@ -968,6 +992,10 @@ while (running) {
 	let cutoff = now - history_seconds;
 	while (length(wan_samples) > max_samples || (length(wan_samples) > 0 && wan_samples[0][0] < cutoff))
 		shift(wan_samples);
+	for (let wn, arr in wan_samples_by_iface) {
+		while (length(arr) > max_samples || (length(arr) > 0 && arr[0][0] < cutoff))
+			shift(arr);
+	}
 
 	// 2. CPU utilization
 	let ticks = read_cpu_ticks();
@@ -1148,6 +1176,7 @@ while (running) {
 			let lboard = ubus_call('system', 'board');
 			let lself = {
 				hostname: lboard?.hostname ?? null,
+				uptime: mono,
 				ha: lka?.instances?.[0] ? {
 					state_name: lka.instances[0].state_name,
 					vipset: lka.instances[0].vipset,
@@ -1162,6 +1191,10 @@ while (running) {
 		}
 		if (length(switch_url_cfg)) {
 			ext_cache.switch_panel = fetch_switch(switch_url_cfg, ext_cache.switch_panel, now, ext_cache.ha_peers);
+		}
+		if ((now - (ext_cache.easytier_at ?? 0)) >= 30) {
+			ext_cache.easytier = read_easytier();
+			ext_cache.easytier_at = now;
 		}
 		ext_cache.updated = now;
 		if (fs.writefile(EXT_TMP, sprintf('%J', ext_cache)) != null)

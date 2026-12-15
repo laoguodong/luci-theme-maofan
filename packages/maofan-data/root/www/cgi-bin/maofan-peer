@@ -12,10 +12,13 @@ let ka = ext.read_keepalived();
 let pon = ext.read_pon(call);
 let ports = ext.read_local_ports(pon);
 let inst = ka?.instances?.[0] ?? null;
+let up_raw = fs.readfile("/proc/uptime");
+let uptime = up_raw ? +split(trim(up_raw), /\s+/)[0] : null;
 
 print(sprintf("%J\n", {
 	hostname: board?.hostname ?? null,
 	model: board?.model ?? null,
+	uptime,
 	ha: inst ? {
 		state_name: inst.state_name,
 		vipset: inst.vipset,
