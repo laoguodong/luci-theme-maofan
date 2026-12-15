@@ -825,10 +825,56 @@ function read_te_audit_mib() {
 	return { groups, total_bytes };
 }
 
+function load_dpi_dom_map() {
+	let dmap = {};
+	let raw = fs.readfile('/etc/rtl9617c-qos-v2/app_signatures.json') ??
+		fs.readfile('/usr/share/rtl9617c-qos-v2/app_signatures.json');
+	let parsed = parse_json(raw);
+	if (type(parsed?.apps) == 'array') {
+		for (let ap in parsed.apps) {
+			let aname = trim('' + (ap?.name ?? ''));
+			if (!length(aname) || type(ap?.domains) != 'array')
+				continue;
+			for (let dom in ap.domains) {
+				let d = lc(trim('' + (dom ?? '')));
+				if (length(d) && !dmap[d])
+					dmap[d] = aname;
+			}
+		}
+	}
+	return dmap;
+}
+
+function match_dom_app(host, dmap, eng) {
+	if (!length(host))
+		return eng == 'elephant' ? '大象流(无域名)' : '';
+	let ch = replace(lc(trim(host)), /\.lan$/, '');
+	if (length(ch)) {
+		let parts = split(ch, '.');
+		let n = length(parts);
+		for (let i = 0; i < n; i++) {
+			let sub = join('.', slice(parts, i));
+			if (dmap[sub])
+				return dmap[sub];
+		}
+		if (match(ch, /\.(in-addr|ip6)\.arpa$/))
+			return 'DNS反向解析(PTR)';
+		if (match(ch, /^198\.18\./))
+			return '代理FakeIP(198.18)';
+		if (match(ch, /^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/))
+			return '内网直连访问';
+		if (match(ch, /^\d+\.\d+\.\d+\.\d+$/))
+			return '直连IP(无域名)';
+	}
+	if (eng == 'elephant')
+		return '大象流(无域名)';
+	return '';
+}
+
 function build_audit_visual_cache(cfg, audit_events) {
 	let now = time();
 	let cached = parse_json(fs.readfile(QOS_AUDIT_CACHE_PATH));
-	if (type(cached) == 'object' && cached.audit_events == audit_events && (now - (cached.ts ?? 0)) < 6)
+	if (type(cached) == 'object' && cached.v == 2 && cached.audit_events == audit_events && (now - (cached.ts ?? 0)) < 6)
 		return cached;
 
 	let alias_by_mac = {};
@@ -891,6 +937,7 @@ function build_audit_visual_cache(cfg, audit_events) {
 		}
 	}
 
+	let dpi_dom_map = load_dpi_dom_map();
 	let sources = { tls_sni: 0, quic_sni: 0, http_host: 0, audit_sni: 0, audit_dns: 0, other: 0 };
 	let dev_totals = {};
 	let dev_sample = {};
@@ -898,6 +945,8 @@ function build_audit_visual_cache(cfg, audit_events) {
 	let tgt_meta = {};
 	let pair_counts = {};
 	let dom_map = {};
+	let unclass_hosts = {};
+	let dns_reclassified = 0;
 	let uniq_hosts = {};
 	let uniq_raw_devs = {};
 	let ring_count = 0;
@@ -936,18 +985,30 @@ function build_audit_visual_cache(cfg, audit_events) {
 			else
 				sources.other++;
 
+			let host = f[14] == '-' ? '' : trim('' + f[14]);
 			let app_name = f[13] == '-' ? '' : f[13];
+			if (!length(app_name)) {
+				let fb = match_dom_app(host, dpi_dom_map, eng);
+				if (length(fb)) {
+					app_name = fb;
+					dns_reclassified++;
+				}
+			}
 			let grp = +(f[11] || 0);
 			let t_id = length(app_name) ? ('app:' + app_name) : 'unclassified';
-			let t_name = length(app_name) ? app_name : '未分组';
+			let t_name = length(app_name) ? app_name : '未标注域名';
 			tgt_totals[t_id] = (tgt_totals[t_id] || 0) + 1;
 			if (!tgt_meta[t_id])
 				tgt_meta[t_id] = { id: t_id, name: t_name, is_app: length(app_name) > 0, grp };
 
+			if (!length(app_name)) {
+				let uk = length(host) ? replace(lc(host), /\.lan$/, '') : '(无域名/纯IP流)';
+				unclass_hosts[uk] = (unclass_hosts[uk] || 0) + 1;
+			}
+
 			let pk = dname + '\t' + t_id;
 			pair_counts[pk] = (pair_counts[pk] || 0) + 1;
 
-			let host = f[14] == '-' ? '' : f[14];
 			if (length(host)) {
 				uniq_hosts[host] = true;
 				if (!dom_map[host]) {
@@ -994,7 +1055,7 @@ function build_audit_visual_cache(cfg, audit_events) {
 	for (let tk in tkeys) {
 		if (tk == 'unclassified')
 			continue;
-		if (length(sel_tkeys) >= 10)
+		if (length(sel_tkeys) >= 12)
 			break;
 		push(sel_tkeys, tk);
 	}
@@ -1049,8 +1110,16 @@ function build_audit_visual_cache(cfg, audit_events) {
 	if (length(top_domains) > 20)
 		top_domains = slice(top_domains, 0, 20);
 
+	let udom_keys = keys(unclass_hosts);
+	sort(udom_keys, (a, b) => unclass_hosts[b] - unclass_hosts[a]);
+	let top_unclass_hosts = [];
+	for (let uk in slice(udom_keys, 0, 8)) {
+		push(top_unclass_hosts, { host: uk, count: unclass_hosts[uk] });
+	}
+
 	let mib = read_te_audit_mib();
 	let out = {
+		v: 2,
 		audit_events,
 		ts: now,
 		ring_count,
@@ -1063,7 +1132,9 @@ function build_audit_visual_cache(cfg, audit_events) {
 			devices,
 			targets,
 			links,
-			unclassified_count: tgt_totals['unclassified'] ?? 0
+			dns_reclassified,
+			unclassified_count: tgt_totals['unclassified'] ?? 0,
+			unclass_hosts: top_unclass_hosts
 		},
 		top_domains
 	};

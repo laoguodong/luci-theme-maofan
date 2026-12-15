@@ -4155,9 +4155,9 @@ function mount(root, api) {
 		if (!devs.length || !tgts.length || !links.length)
 			return null;
 
-		var W = 640, H = 292;
-		var leftX = 128, rightX = 474, nodeW = 12;
-		var topY = 6, botY = H - 6, usableH = botY - topY, gap = 7;
+		var W = 640, H = 304;
+		var leftX = 128, rightX = 466, nodeW = 12;
+		var topY = 6, botY = H - 6, usableH = botY - topY, gap = 5;
 		function layoutCol(items) {
 			var tot = 0;
 			items.forEach(function(it) { tot += Math.max(1, it.count); });
@@ -4304,8 +4304,14 @@ function mount(root, api) {
 			ng.appendChild(lbl);
 			ng.addEventListener('mouseenter', function() {
 				applyHighlight('tgt', t.id);
-				if (tipEl)
-					tipEl.replaceChildren(el('strong', '', t.name), el('span', '', t.count + ' 次会话记录 · 点击筛选该分类域名'));
+				if (tipEl) {
+					if (t.id === 'unclassified' && sankeyData && Array.isArray(sankeyData.unclass_hosts) && sankeyData.unclass_hosts.length) {
+						var topUn = sankeyData.unclass_hosts.slice(0, 4).map(function(u) { return u.host + '(' + u.count + ')'; }).join('、');
+						tipEl.replaceChildren(el('strong', '', t.name + ' (' + t.count + ')'), el('span', '', '包含：' + topUn));
+					} else {
+						tipEl.replaceChildren(el('strong', '', t.name), el('span', '', t.count + ' 次会话记录 · 点击筛选该分类域名'));
+					}
+				}
 			});
 			ng.addEventListener('mouseleave', restoreActiveState);
 			ng.addEventListener('click', function() {
@@ -4338,10 +4344,13 @@ function mount(root, api) {
 			qa.dpi_enabled ? 1 : 0,
 			qa.dos_enabled ? 1 : 0,
 			qa.audit_enabled ? 1 : 0,
+			qa.dom_rules || 0,
 			qa.flows_tracked || 0,
 			qa.flows_classified || 0,
 			qa.audit_events || 0,
 			qa.mib_total_bytes || 0,
+			(qa.sankey && qa.sankey.dns_reclassified) || 0,
+			(qa.sankey && qa.sankey.unclassified_count) || 0,
 			sankeyHideOther ? 1 : 0,
 			sankeyFilter ? (sankeyFilter.kind + ':' + sankeyFilter.key) : ''
 		]);
@@ -4413,7 +4422,7 @@ function mount(root, api) {
 			};
 			sankeyCtrls.appendChild(clearBtn);
 		}
-		var hideOtherBtn = el('button', 'mf-sankey-btn' + (sankeyHideOther ? ' is-active' : ''), sankeyHideOther ? '已隐藏未分组' : '隐藏未分组');
+		var hideOtherBtn = el('button', 'mf-sankey-btn' + (sankeyHideOther ? ' is-active' : ''), sankeyHideOther ? '已隐藏未标注' : '隐藏未标注');
 		hideOtherBtn.type = 'button';
 		hideOtherBtn.onclick = function() {
 			sankeyHideOther = !sankeyHideOther;
@@ -4429,6 +4438,15 @@ function mount(root, api) {
 			sankeyCtrls
 		]);
 		var tipBar = el('div', 'mf-sankey-tipbar');
+		var sk = qa.sankey || {};
+		var reCount = sk.dns_reclassified || 0;
+		var unList = Array.isArray(sk.unclass_hosts) ? sk.unclass_hosts : [];
+		if (unList.length || reCount > 0) {
+			sankeyHoverTip = (reCount > 0 ? ('已按规则库补标 ' + reCount + ' 条 DNS/SNI') : '') +
+				(unList.length ? (' · 未标注含: ' + unList.slice(0, 3).map(function(u) { return u.host + '(' + u.count + ')'; }).join(' / ')) : '');
+		} else {
+			sankeyHoverTip = '';
+		}
 		var sankeySvg = qa.sankey ? renderAuditSankeySvg(qa.sankey, function() { updateQosCard(s, true); }, tipBar) : null;
 		var engWrap = null;
 		var srcMap = qa.sources || {};
@@ -4463,7 +4481,7 @@ function mount(root, api) {
 		} else {
 			add(sankeyBox, [
 				sankeyHead,
-				el('div', 'mf-note', sankeyHideOther ? '当前仅含未分组流量，点击「已隐藏未分组」可切换显示全部流向。' : '暂未采集到终端行为流向数据，等待内核 DPI 环缓记录。'),
+				el('div', 'mf-note', sankeyHideOther ? '当前仅含未标注流量，点击「已隐藏未标注」可切换显示全部流向。' : '暂未采集到终端行为流向数据，等待内核 DPI 环缓记录。'),
 				engWrap
 			]);
 		}
