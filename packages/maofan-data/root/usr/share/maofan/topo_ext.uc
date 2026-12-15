@@ -663,7 +663,7 @@ export function fetch_switch(switch_url, prev_switch, now, ha_peers) {
 	for (let i = 0; i < length(ha_peers ?? []); i++) {
 		let hp = ha_peers[i];
 		if (hp?.ip)
-			peer_ip_label[hp.ip] = (i == 0 ? '主光猫 ' : (i == 1 ? '备光猫 ' : '节点 ')) + replace(hp.ip, /^192\.168\.1\./, '.');
+			peer_ip_label[hp.ip] = (i == 0 ? '主路由 ' : (i == 1 ? '备路由 ' : '节点 ')) + replace(hp.ip, /^192\.168\.1\./, '.');
 	}
 
 	let prev_by_port = {};

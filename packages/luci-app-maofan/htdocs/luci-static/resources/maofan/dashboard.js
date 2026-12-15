@@ -1967,6 +1967,7 @@ function mount(root, api) {
 			}
 		}, 'mf-btn mf-primary mf-reboot-btn', 'reboot');
 		var top = add(el('div', 'mf-top'), [topLeft, rebootBtn]);
+		top.style.display = 'none';
 
 		// Status banner
 		var statusDot = el('span', 'mf-pulse-dot');
@@ -1994,6 +1995,7 @@ function mount(root, api) {
 			statusPonSep,
 			statusPonItem
 		]);
+		statusEl.style.display = 'none';
 
 		var errorEl = el('div', 'mf-notice warn', '');
 		errorEl.style.display = 'none';
@@ -3936,8 +3938,8 @@ function mount(root, api) {
 		}
 		var p0St = (p0.ha && p0.ha.state_name) || (p0.online ? '在线' : '离线');
 		var p1St = (p1.ha && p1.ha.state_name) || (p1.online ? '在线' : '离线');
-		drawRouterCard(20, 64, '#1 主光猫', p0, p0Pon, p0St === 'MASTER' ? 'is-ok' : 'is-info');
-		drawRouterCard(720, 64, '#2 备光猫', p1, p1Pon, p1St === 'MASTER' ? 'is-ok' : (p1.online ? 'is-info' : 'is-warn'));
+		drawRouterCard(20, 64, '#1 主路由', p0, p0Pon, p0St === 'MASTER' ? 'is-ok' : 'is-info');
+		drawRouterCard(720, 64, '#2 备路由', p1, p1Pon, p1St === 'MASTER' ? 'is-ok' : (p1.online ? 'is-info' : 'is-warn'));
 
 		// Tier 3: Wide Switch Chassis Card (740px) with 6 Spacious Interactive Ports
 		var swInfo = (sw && sw.info) || {};
@@ -4626,7 +4628,7 @@ function mount(root, api) {
 				var col1Items = [col1Head];
 				if (Array.isArray(ha.peers) && ha.peers.length) {
 					var peerNodes = ha.peers.map(function(p, idx) {
-						var roleLabel = idx === 0 ? '#1 主光猫' : (idx === 1 ? '#2 备光猫' : ('节点 ' + (idx + 1)));
+						var roleLabel = idx === 0 ? '#1 主路由' : (idx === 1 ? '#2 备路由' : ('节点 ' + (idx + 1)));
 						var hostLabel = p.hostname || (idx === 0 ? 'PT1500-UNICOM' : 'PT1500-CMCC');
 						var badgeTxt = p.is_self ? '本机' : (p.online ? (p.rtt_ms != null ? p.rtt_ms.toFixed(1) + ' ms' : '在线') : '离线');
 						var link = el('a', 'mf-ha-peer-link', '管理 ↗');
@@ -4817,7 +4819,7 @@ function mount(root, api) {
 			}
 
 			peerPortGroups.forEach(function(p, idx) {
-				var roleName = idx === 0 ? '#1 主光猫' : (idx === 1 ? '#2 备光猫' : ('节点 ' + (idx + 1)));
+				var roleName = idx === 0 ? '#1 主路由' : (idx === 1 ? '#2 备路由' : ('节点 ' + (idx + 1)));
 				var gTitle = roleName + ' (' + p.ip + ')';
 				var rows = p.ports.map(function(pt) {
 					var tLabel = pt.type === 'pon' ? 'PON' : 'RJ45';
