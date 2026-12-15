@@ -748,6 +748,332 @@ export function fetch_switch(switch_url, prev_switch, now, ha_peers) {
 	};
 };
 
+const QOS_AUDIT_CACHE_PATH = '/tmp/maofan-audit-cache.json';
+
+const MIB_LABEL_CN = {
+	other: '常规/未分组',
+	video_live: '影音直播',
+	custom: '自定义应用',
+	im_chat: '即时通讯',
+	finance: '金融支付',
+	download_bulk: '下载/网盘',
+	mobile_game: '手游加速',
+	pc_game: '端游/主机',
+	voice_meeting: '语音会议',
+	remote_desk: '远程桌面',
+	education: '在线教育',
+	bt_dpi: 'BT / P2P',
+	elephant: '大象流',
+	pps_guard: 'UDP 防护',
+	manual: '手动限速/优先',
+	console_game: '主机游戏',
+	classify_custom: '自定义分类'
+};
+
+function friendly_mib_name(lbl) {
+	if (!length(lbl))
+		return '其他分类';
+	if (MIB_LABEL_CN[lbl])
+		return MIB_LABEL_CN[lbl];
+	if (substr(lbl, 0, 4) == 'oaf_' || substr(lbl, 0, 4) == 'oaf:')
+		return 'OAF · ' + substr(lbl, 4);
+	return lbl;
+}
+
+function read_te_audit_mib() {
+	let raw = fs.readfile('/sys/kernel/debug/rtl9617c_te/audit');
+	if (!raw)
+		return { groups: [], total_bytes: 0 };
+	let groups = [];
+	let total_bytes = 0;
+	for (let line in split(raw, '\n')) {
+		let s = trim(line);
+		if (substr(s, 0, 4) != 'grp=')
+			continue;
+		let gm = match(s, /\bgrp=(\d+)/);
+		let lm = match(s, /\blabel=(\S+)/);
+		let ubm = match(s, /\bul_bytes=(\d+)/);
+		let dbm = match(s, /\bdl_bytes=(\d+)/);
+		let upm = match(s, /\bul_pkts=(\d+)/);
+		let dpm = match(s, /\bdl_pkts=(\d+)/);
+		let udm = match(s, /\bul_drop=(\d+)/);
+		let ddm = match(s, /\bdl_drop=(\d+)/);
+		if (!gm)
+			continue;
+		let ul_b = ubm ? +ubm[1] : 0;
+		let dl_b = dbm ? +dbm[1] : 0;
+		let tb = ul_b + dl_b;
+		let tp = (upm ? +upm[1] : 0) + (dpm ? +dpm[1] : 0);
+		if (tb <= 0 && tp <= 0)
+			continue;
+		total_bytes += tb;
+		let lbl = lm ? lm[1] : ('grp_' + gm[1]);
+		push(groups, {
+			grp: +gm[1],
+			label: lbl,
+			name: friendly_mib_name(lbl),
+			ul_bytes: ul_b,
+			dl_bytes: dl_b,
+			total_bytes: tb,
+			total_pkts: tp,
+			drop_pkts: (udm ? +udm[1] : 0) + (ddm ? +ddm[1] : 0)
+		});
+	}
+	sort(groups, (a, b) => (b.total_bytes != a.total_bytes ? (b.total_bytes - a.total_bytes) : (b.total_pkts - a.total_pkts)));
+	if (length(groups) > 8)
+		groups = slice(groups, 0, 8);
+	return { groups, total_bytes };
+}
+
+function build_audit_visual_cache(cfg, audit_events) {
+	let now = time();
+	let cached = parse_json(fs.readfile(QOS_AUDIT_CACHE_PATH));
+	if (type(cached) == 'object' && cached.audit_events == audit_events && (now - (cached.ts ?? 0)) < 6)
+		return cached;
+
+	let alias_by_mac = {};
+	let alias_by_ip = {};
+	let host_by_mac = {};
+	let host_by_ip = {};
+	try {
+		let cur = cfg;
+		if (!cur) {
+			let uci_mod = require('uci');
+			cur = uci_mod ? uci_mod.cursor() : null;
+		}
+		if (cur) {
+			cur.load('rtl9617c_qos_v2');
+			cur.foreach('rtl9617c_qos_v2', 'audit_device', (s) => {
+				let nm = trim('' + (s?.name ?? ''));
+				if (!length(nm))
+					return;
+				let mac = lc(trim('' + (s?.mac ?? '')));
+				let ip = trim('' + (s?.ip ?? ''));
+				if (length(mac) == 17)
+					alias_by_mac[mac] = nm;
+				if (length(ip))
+					alias_by_ip[ip] = nm;
+			});
+			cur.load('dhcp');
+			cur.foreach('dhcp', 'host', (s) => {
+				let nm = trim('' + (s?.name ?? ''));
+				if (!length(nm))
+					return;
+				let mac = lc(trim('' + (s?.mac ?? '')));
+				let ip = trim('' + (s?.ip ?? ''));
+				if (length(mac) == 17)
+					host_by_mac[mac] = nm;
+				if (length(ip))
+					host_by_ip[ip] = nm;
+			});
+		}
+	} catch (e) {}
+
+	let ip_to_mac = {};
+	let nraw = run_cmd('ip neigh show dev br-lan 2>/dev/null');
+	for (let line in split(nraw, '\n')) {
+		let m = match(line, /^(\d+\.\d+\.\d+\.\d+)\s+lladdr\s+([0-9a-fA-F:]{17})\s+(\S+)/);
+		if (m && m[3] != 'FAILED')
+			ip_to_mac[m[1]] = lc(m[2]);
+	}
+	let lease_by_ip = {};
+	let lraw = fs.readfile('/tmp/dhcp.leases');
+	if (lraw) {
+		for (let line in split(lraw, '\n')) {
+			let f = split(trim(line), /\s+/);
+			if (length(f) >= 4 && length(f[1]) == 17) {
+				let mac = lc(f[1]);
+				if (!ip_to_mac[f[2]])
+					ip_to_mac[f[2]] = mac;
+				if (f[3] != '*' && f[3] != '-')
+					lease_by_ip[f[2]] = f[3];
+			}
+		}
+	}
+
+	let sources = { tls_sni: 0, quic_sni: 0, http_host: 0, audit_sni: 0, audit_dns: 0, other: 0 };
+	let dev_totals = {};
+	let dev_sample = {};
+	let tgt_totals = {};
+	let tgt_meta = {};
+	let pair_counts = {};
+	let dom_map = {};
+	let uniq_hosts = {};
+	let uniq_raw_devs = {};
+	let ring_count = 0;
+
+	let alog = fs.readfile('/proc/rtl9617c_dpi/audit_log');
+	if (alog) {
+		for (let line in split(alog, '\n')) {
+			let s = trim(line);
+			if (!length(s))
+				continue;
+			let f = split(s, '\t');
+			if (length(f) < 16)
+				continue;
+			ring_count++;
+			let src = f[4];
+			let raw_mac = f[8] == '-' ? '' : lc(f[8]);
+			if (length(raw_mac) && (substr(src, 0, 11) == '10.144.144.' || match(raw_mac, /^4[0-9a-f]:00:[0-9a-f]{2}:(06|11|01):/)))
+				raw_mac = '';
+			let mac = length(raw_mac) ? raw_mac : (ip_to_mac[src] ?? '');
+			let dev_id = length(mac) ? mac : src;
+			uniq_raw_devs[dev_id] = true;
+
+			let dname = alias_by_ip[src] ?? (length(mac) ? alias_by_mac[mac] : null) ??
+				host_by_ip[src] ?? (length(mac) ? host_by_mac[mac] : null) ??
+				lease_by_ip[src] ?? src;
+			if (!length(dname))
+				dname = src || 'unknown';
+
+			dev_totals[dname] = (dev_totals[dname] || 0) + 1;
+			if (!dev_sample[dname])
+				dev_sample[dname] = { ip: src, mac };
+
+			let eng = f[10];
+			if (exists(sources, eng))
+				sources[eng]++;
+			else
+				sources.other++;
+
+			let app_name = f[13] == '-' ? '' : f[13];
+			let grp = +(f[11] || 0);
+			let t_id = length(app_name) ? ('app:' + app_name) : 'unclassified';
+			let t_name = length(app_name) ? app_name : '未分组';
+			tgt_totals[t_id] = (tgt_totals[t_id] || 0) + 1;
+			if (!tgt_meta[t_id])
+				tgt_meta[t_id] = { id: t_id, name: t_name, is_app: length(app_name) > 0, grp };
+
+			let pk = dname + '\t' + t_id;
+			pair_counts[pk] = (pair_counts[pk] || 0) + 1;
+
+			let host = f[14] == '-' ? '' : f[14];
+			if (length(host)) {
+				uniq_hosts[host] = true;
+				if (!dom_map[host]) {
+					dom_map[host] = {
+						host,
+						count: 0,
+						app_name,
+						grp,
+						source: eng,
+						devs: {}
+					};
+				}
+				let dm = dom_map[host];
+				dm.count++;
+				dm.devs[dname] = (dm.devs[dname] || 0) + 1;
+				if (!length(dm.app_name) && length(app_name))
+					dm.app_name = app_name;
+			}
+		}
+	}
+
+	let dkeys = keys(dev_totals);
+	sort(dkeys, (a, b) => dev_totals[b] - dev_totals[a]);
+	if (length(dkeys) > 7)
+		dkeys = slice(dkeys, 0, 7);
+	let dev_idx = {};
+	let devices = [];
+	for (let i = 0; i < length(dkeys); i++) {
+		let nm = dkeys[i];
+		dev_idx[nm] = i;
+		push(devices, {
+			name: nm,
+			count: dev_totals[nm],
+			ip: dev_sample[nm]?.ip ?? '',
+			mac: dev_sample[nm]?.mac ?? ''
+		});
+	}
+
+	let tkeys = keys(tgt_totals);
+	sort(tkeys, (a, b) => tgt_totals[b] - tgt_totals[a]);
+	let sel_tkeys = [];
+	if (tgt_totals['unclassified'])
+		push(sel_tkeys, 'unclassified');
+	for (let tk in tkeys) {
+		if (tk == 'unclassified')
+			continue;
+		if (length(sel_tkeys) >= 10)
+			break;
+		push(sel_tkeys, tk);
+	}
+	sort(sel_tkeys, (a, b) => tgt_totals[b] - tgt_totals[a]);
+	let tgt_idx = {};
+	let targets = [];
+	for (let i = 0; i < length(sel_tkeys); i++) {
+		let tk = sel_tkeys[i];
+		let tm = tgt_meta[tk];
+		tgt_idx[tk] = i;
+		push(targets, {
+			id: tk,
+			name: tm.name,
+			is_app: tm.is_app,
+			grp: tm.grp,
+			count: tgt_totals[tk]
+		});
+	}
+
+	let links = [];
+	for (let di = 0; di < length(dkeys); di++) {
+		for (let ti = 0; ti < length(sel_tkeys); ti++) {
+			let c = pair_counts[dkeys[di] + '\t' + sel_tkeys[ti]] || 0;
+			if (c > 0)
+				push(links, { src: di, dst: ti, count: c });
+		}
+	}
+	sort(links, (a, b) => b.count - a.count);
+
+	let top_domains = [];
+	for (let h in keys(dom_map)) {
+		let dm = dom_map[h];
+		let top_dev = '';
+		let top_dc = -1;
+		for (let dn in keys(dm.devs)) {
+			if (dm.devs[dn] > top_dc) {
+				top_dc = dm.devs[dn];
+				top_dev = dn;
+			}
+		}
+		push(top_domains, {
+			host: dm.host,
+			count: dm.count,
+			app_name: dm.app_name,
+			grp: dm.grp,
+			source: dm.source,
+			top_dev,
+			devs: dm.devs
+		});
+	}
+	sort(top_domains, (a, b) => b.count - a.count);
+	if (length(top_domains) > 20)
+		top_domains = slice(top_domains, 0, 20);
+
+	let mib = read_te_audit_mib();
+	let out = {
+		audit_events,
+		ts: now,
+		ring_count,
+		unique_devices: length(keys(uniq_raw_devs)),
+		unique_hosts: length(keys(uniq_hosts)),
+		sources,
+		mib_groups: mib.groups,
+		mib_total_bytes: mib.total_bytes,
+		sankey: {
+			devices,
+			targets,
+			links,
+			unclassified_count: tgt_totals['unclassified'] ?? 0
+		},
+		top_domains
+	};
+	try {
+		fs.writefile(QOS_AUDIT_CACHE_PATH + '.tmp', sprintf('%J', out));
+		fs.rename(QOS_AUDIT_CACHE_PATH + '.tmp', QOS_AUDIT_CACHE_PATH);
+	} catch (e) {}
+	return out;
+}
+
 export function read_qos_audit(cfg) {
 	let global_en = false, dos_en = false, dpi_en = false, audit_en = false;
 	if (cfg) {
@@ -795,6 +1121,7 @@ export function read_qos_audit(cfg) {
 		if (length(top_apps) > 8)
 			top_apps = slice(top_apps, 0, 8);
 	}
+	let viz = kmod_loaded ? build_audit_visual_cache(cfg, st.audit_events ?? 0) : null;
 	return {
 		global_enabled: global_en,
 		dos_enabled: dos_en,
@@ -807,11 +1134,24 @@ export function read_qos_audit(cfg) {
 		flows_tracked: st.flows_tracked ?? 0,
 		flows_classified: st.flows_classified ?? 0,
 		audit_events: st.audit_events ?? 0,
+		sni_hits: st.sni_hits ?? 0,
+		quic_hits: st.quic_hits ?? 0,
+		http_hits: st.http_hits ?? 0,
+		oaf_hits: st.oaf_hits ?? 0,
+		pkts_inspected: st.pkts_inspected ?? 0,
 		bt_hits: st.bt_hits ?? 0,
 		elephant_hits: st.elephant_hits ?? 0,
 		pps_guard_hits: st.pps_guard_hits ?? 0,
 		blocked_flows: st.blocked_flows ?? 0,
-		top_apps
+		top_apps,
+		audit_ring_count: viz?.ring_count ?? 0,
+		unique_devices: viz?.unique_devices ?? 0,
+		unique_hosts: viz?.unique_hosts ?? 0,
+		sources: viz?.sources ?? null,
+		mib_groups: viz?.mib_groups ?? [],
+		mib_total_bytes: viz?.mib_total_bytes ?? 0,
+		sankey: viz?.sankey ?? null,
+		top_domains: viz?.top_domains ?? []
 	};
 };
 
