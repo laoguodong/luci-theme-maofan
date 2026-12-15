@@ -3667,7 +3667,7 @@ function mount(root, api) {
 		var swPorts = (sw && sw.ports) || [];
 		var hasEt = !!(easytier && easytier.up);
 
-		var svg = svgNode('svg', { viewBox: '0 0 1000 404', class: 'mf-topo-svg', role: 'img', 'aria-label': '全屋网络物理拓扑图' });
+		var svg = svgNode('svg', { viewBox: '0 0 1000 442', class: 'mf-topo-svg', role: 'img', 'aria-label': '全屋网络物理拓扑图' });
 
 		var defs = svgNode('defs', {});
 		var filt = svgNode('filter', { id: 'mfTopoShadow', x: '-6%', y: '-10%', width: '112%', height: '128%' });
@@ -3707,18 +3707,23 @@ function mount(root, api) {
 			parent.appendChild(g);
 		}
 
-		function drawLeafIcon(parent, x, y, kind, active) {
-			var tone = active ? 'is-info' : 'is-warn';
+		function drawLeafIcon(parent, x, y, kind, tone) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
-			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 32, height: 32, rx: 9, class: 'mf-topo-ico-box ' + tone }));
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: 36, height: 36, rx: 10, class: 'mf-topo-ico-box ' + tone }));
 			if (kind === 'mesh') {
-				g.appendChild(svgNode('circle', { cx: 16, cy: 10, r: 2.3, class: 'mf-topo-ico-dot ' + tone }));
-				g.appendChild(svgNode('circle', { cx: 10, cy: 21, r: 2.3, class: 'mf-topo-ico-dot ' + tone }));
-				g.appendChild(svgNode('circle', { cx: 22, cy: 21, r: 2.3, class: 'mf-topo-ico-dot ' + tone }));
-				g.appendChild(svgNode('path', { d: 'M16 12.2L11.5 19M16 12.2L20.5 19M12.3 21H19.7', class: 'mf-topo-ico-stroke ' + tone }));
+				g.appendChild(svgNode('circle', { cx: 18, cy: 11, r: 2.4, class: 'mf-topo-ico-dot ' + tone }));
+				g.appendChild(svgNode('circle', { cx: 11, cy: 24, r: 2.4, class: 'mf-topo-ico-dot ' + tone }));
+				g.appendChild(svgNode('circle', { cx: 25, cy: 24, r: 2.4, class: 'mf-topo-ico-dot ' + tone }));
+				g.appendChild(svgNode('path', { d: 'M18 13.4L12.5 21.8M18 13.4L23.5 21.8M13.5 24H22.5', class: 'mf-topo-ico-stroke ' + tone }));
+			} else if (kind === 'ap') {
+				g.appendChild(svgNode('path', { d: 'M9.5 14.5a12 12 0 0 1 17 0', class: 'mf-topo-ico-stroke ' + tone }));
+				g.appendChild(svgNode('path', { d: 'M13 18a7 7 0 0 1 10 0', class: 'mf-topo-ico-stroke ' + tone }));
+				g.appendChild(svgNode('circle', { cx: 18, cy: 21.2, r: 1.5, class: 'mf-topo-ico-dot ' + tone }));
+				g.appendChild(svgNode('rect', { x: 8, y: 24.5, width: 20, height: 5.5, rx: 2.2, class: 'mf-topo-ico-stroke ' + tone }));
+				g.appendChild(svgNode('circle', { cx: 23.5, cy: 27.25, r: 1.1, class: 'mf-topo-ico-dot ' + tone }));
 			} else {
-				g.appendChild(svgNode('rect', { x: 8, y: 9, width: 16, height: 10, rx: 2, class: 'mf-topo-ico-stroke ' + tone }));
-				g.appendChild(svgNode('path', { d: 'M12 22h8M16 19v3', class: 'mf-topo-ico-stroke ' + tone }));
+				g.appendChild(svgNode('rect', { x: 9, y: 10, width: 18, height: 11, rx: 2, class: 'mf-topo-ico-stroke ' + tone }));
+				g.appendChild(svgNode('path', { d: 'M14 25h8M18 21v4', class: 'mf-topo-ico-stroke ' + tone }));
 			}
 			parent.appendChild(g);
 		}
@@ -3734,7 +3739,7 @@ function mount(root, api) {
 		}
 		function addEdgeTag(x, y, text, active) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')' });
-			var w = Math.max(70, text.length * 6.8 + 18);
+			var w = Math.max(70, text.length * 6.6 + 18);
 			g.appendChild(svgNode('rect', { x: -w / 2, y: -11, width: w, height: 22, rx: 11, class: 'mf-topo-tag-bg ' + (active ? 'is-up' : 'is-down') }));
 			var t = svgNode('text', { x: 0, y: 3.5, 'text-anchor': 'middle', class: 'mf-topo-tag-txt' });
 			t.textContent = text;
@@ -3742,10 +3747,11 @@ function mount(root, api) {
 			svg.appendChild(g);
 		}
 
+		var swX = hasEt ? 240 : 210;
 		var swP0Idx = swPorts.findIndex(function(sp) { return sp.detected_ip === p0.ip; });
 		var swP1Idx = swPorts.findIndex(function(sp) { return sp.detected_ip === p1.ip; });
-		var swP0X = swP0Idx >= 0 ? (210 + 16 + swP0Idx * 92 + 42) : 405;
-		var swP1X = swP1Idx >= 0 ? (210 + 16 + swP1Idx * 92 + 42) : 595;
+		var swP0X = swP0Idx >= 0 ? (swX + 16 + swP0Idx * 92 + 42) : (swX + 195);
+		var swP1X = swP1Idx >= 0 ? (swX + 16 + swP1Idx * 92 + 42) : (swX + 385);
 		var swP0Tag = swP0Idx >= 0 ? ('LAN1 ↔ P' + swPorts[swP0Idx].port_num + ' · ' + (p0Lan1.speed_label || '2.5G')) : ('LAN1 · ' + (p0Lan1.speed_label || '2.5G'));
 		var swP1Tag = swP1Idx >= 0 ? ('LAN1 ↔ P' + swPorts[swP1Idx].port_num + ' · ' + (p1Lan1.speed_label || '2.5G')) : ('LAN1 · ' + (p1Lan1.speed_label || '2.5G'));
 
@@ -3753,18 +3759,23 @@ function mount(root, api) {
 		addCurve('M 215 62 L 215 106', !!p0Pon.link_up, '');
 		addCurve('M 785 62 L 785 106', !!p1Pon.link_up, '');
 		addCurve('M 395 144 L 605 144', !!(p0.online && p1.online), 'is-vrrp');
-		addCurve('M 260 182 C 260 208, ' + swP0X + ' 192, ' + swP0X + ' 220', !!p0Lan1.up, '');
-		addCurve('M 740 182 C 740 208, ' + swP1X + ' 192, ' + swP1X + ' 220', !!p1Lan1.up, '');
+		addCurve('M 275 182 C 275 208, ' + swP0X + ' 192, ' + swP0X + ' 220', !!p0Lan1.up, '');
+		addCurve('M 735 182 C 735 208, ' + swP1X + ' 192, ' + swP1X + ' 220', !!p1Lan1.up, '');
 
-		// Tier 3->4 downstream branches (Switch P1, P3 & EasyTier mesh)
-		var p1Sw = swPorts.find(function(sp) { return sp.port_num === 1; });
-		var p3Sw = swPorts.find(function(sp) { return sp.port_num === 3; });
-		var p1PortX = 210 + 16 + 0 * 92 + 42;
-		var p3PortX = 210 + 16 + 2 * 92 + 42;
-		addCurve('M ' + p1PortX + ' 326 C ' + p1PortX + ' 346, 175 336, 175 352', !!(p1Sw && p1Sw.up), '');
-		addCurve('M ' + p3PortX + ' 326 C ' + p3PortX + ' 346, 500 338, 500 352', !!(p3Sw && p3Sw.up), '');
+		// Tier 3->4 downstream AP branches & EasyTier planar mesh branch
+		var p1Idx = swPorts.findIndex(function(sp) { return sp.port_num === 1; });
+		var p3Idx = swPorts.findIndex(function(sp) { return sp.port_num === 3; });
+		var p1Sw = p1Idx >= 0 ? swPorts[p1Idx] : null;
+		var p3Sw = p3Idx >= 0 ? swPorts[p3Idx] : null;
+		var p1PortX = swX + 16 + (p1Idx >= 0 ? p1Idx : 0) * 92 + 42;
+		var p3PortX = swX + 16 + (p3Idx >= 0 ? p3Idx : 2) * 92 + 42;
+		var etLayout = hasEt ? { x: 30, w: 276, cx: 168 } : null;
+		var ap1Layout = hasEt ? { x: 322, w: 316, cx: 480 } : { x: 75, w: 390, cx: 270 };
+		var ap3Layout = hasEt ? { x: 654, w: 316, cx: 812 } : { x: 535, w: 390, cx: 730 };
 		if (hasEt)
-			addCurve('M 120 182 C 120 275, 825 270, 825 352', true, 'is-vrrp');
+			addCurve('M 125 182 C 125 276, ' + etLayout.cx + ' 284, ' + etLayout.cx + ' 372', true, 'is-vrrp');
+		addCurve('M ' + p1PortX + ' 326 C ' + p1PortX + ' 352, ' + ap1Layout.cx + ' 344, ' + ap1Layout.cx + ' 372', !!(p1Sw && p1Sw.up), '');
+		addCurve('M ' + p3PortX + ' 326 C ' + p3PortX + ' 352, ' + ap3Layout.cx + ' 344, ' + ap3Layout.cx + ' 372', !!(p3Sw && p3Sw.up), '');
 
 		// Tier 1: OLT Nodes (with optical RX/TX telemetry)
 		function drawOltCard(x, y, title, sub, state, active) {
@@ -3821,7 +3832,7 @@ function mount(root, api) {
 		var swTone = (sw && sw.online) ? 'is-ok' : 'is-warn';
 		var swRxSum = 0, swTxSum = 0;
 		swPorts.forEach(function(sp) { if (sp.up) { swRxSum += (sp.rx_bps || 0); swTxSum += (sp.tx_bps || 0); } });
-		var swG = svgNode('g', { transform: 'translate(210, 220)', filter: 'url(#mfTopoShadow)' });
+		var swG = svgNode('g', { transform: 'translate(' + swX + ', 220)', filter: 'url(#mfTopoShadow)' });
 		swG.appendChild(svgNode('rect', { x: 0, y: 0, width: 580, height: 106, rx: 16, class: 'mf-topo-node ' + swTone }));
 		swG.appendChild(svgNode('rect', { x: 0, y: 14, width: 4, height: 78, rx: 2, class: 'mf-topo-accent ' + swTone }));
 		drawSwitchIcon(swG, 14, 12, !!(sw && sw.online));
@@ -3839,7 +3850,8 @@ function mount(root, api) {
 		swPorts.slice(0, 6).forEach(function(sp, i) {
 			var px = 16 + i * 92;
 			var pKey = 'sw99:P' + sp.port_num;
-			var customLbl = peerMap[pKey] || sp.detected_peer || '';
+			var apMini = sp.ap_info && sp.ap_info.name ? sp.ap_info.name : '';
+			var customLbl = peerMap[pKey] || apMini || sp.detected_peer || '';
 			var cls = !sp.enabled ? 'is-off' : (sp.up ? 'is-ok' : 'is-down');
 			swG.appendChild(svgNode('rect', { x: px, y: 60, width: 84, height: 36, rx: 8, class: 'mf-topo-swp ' + cls }));
 			swG.appendChild(svgNode('rect', { x: px + 6, y: 66, width: 11, height: 9, rx: 2, class: 'mf-topo-sw-jack ' + cls }));
@@ -3853,50 +3865,88 @@ function mount(root, api) {
 		});
 		svg.appendChild(swG);
 
-		// Tier 4: Downstream LAN Groups & EasyTier Overlay Mesh
-		function drawLeafCard(x, y, w, kind, title, sub, active) {
-			var tone = active ? 'is-info' : 'is-warn';
+		// Tier 4: Dual Wi-Fi AP Nodes & EasyTier Overlay Mesh
+		function drawLeafCard(x, y, w, kind, title, sub, badge, tone) {
 			var g = svgNode('g', { transform: 'translate(' + x + ',' + y + ')', filter: 'url(#mfTopoShadow)' });
-			g.appendChild(svgNode('rect', { x: 0, y: 0, width: w, height: 46, rx: 12, class: 'mf-topo-node ' + tone }));
-			drawLeafIcon(g, 9, 7, kind, active);
-			var t1 = svgNode('text', { x: 48, y: 20, class: 'mf-topo-node-title' });
+			g.appendChild(svgNode('rect', { x: 0, y: 0, width: w, height: 58, rx: 14, class: 'mf-topo-node ' + tone }));
+			g.appendChild(svgNode('rect', { x: 0, y: 12, width: 4, height: 34, rx: 2, class: 'mf-topo-accent ' + tone }));
+			drawLeafIcon(g, 11, 11, kind, tone);
+			var t1 = svgNode('text', { x: 56, y: 24, class: 'mf-topo-node-title' });
 			t1.textContent = title;
-			var t2 = svgNode('text', { x: 48, y: 36, class: 'mf-topo-node-sub' });
+			var t2 = svgNode('text', { x: 56, y: 44, class: 'mf-topo-node-sub' });
 			t2.textContent = sub;
 			g.appendChild(t1);
 			g.appendChild(t2);
+			if (badge) {
+				var bw = Math.max(46, badge.length * 7.2 + 14);
+				g.appendChild(svgNode('rect', { x: w - bw - 10, y: 10, width: bw, height: 20, rx: 10, class: 'mf-topo-badge ' + tone }));
+				var tb = svgNode('text', { x: w - bw / 2 - 10, y: 23.5, 'text-anchor': 'middle', class: 'mf-topo-badge-txt ' + tone });
+				tb.textContent = badge;
+				g.appendChild(tb);
+			}
 			svg.appendChild(g);
 		}
-		var p1Peer = (p1Sw && (peerMap['sw99:P1'] || p1Sw.detected_peer)) || '有线接入 A';
-		var p3Peer = (p3Sw && (peerMap['sw99:P3'] || p3Sw.detected_peer)) || '核心主机群';
-		var p1Sub = p1Sw && p1Sw.up ? ('P1 · ↓' + formatBpsCompact(p1Sw.rx_bps) + ' ↑' + formatBpsCompact(p1Sw.tx_bps)) : 'P1 离线';
-		var p3Sub = p3Sw && p3Sw.up ? ('P3 · ↓' + formatBpsCompact(p3Sw.rx_bps) + ' ↑' + formatBpsCompact(p3Sw.tx_bps)) : 'P3 离线';
-		drawLeafCard(35, 352, 280, 'lan', '下联群组 · ' + p1Peer, p1Sub, !!(p1Sw && p1Sw.up));
-		drawLeafCard(360, 352, 280, 'lan', '下联核心 · ' + p3Peer, p3Sub, !!(p3Sw && p3Sw.up));
+		function buildApCardSpec(swPort, customKey, defaultTitle, defaultIp, extraHint) {
+			var ap = (swPort && swPort.ap_info) || null;
+			var up = !!(swPort && swPort.up);
+			var liveIp = (ap && ap.ip) || defaultIp;
+			var staticIp = (ap && ap.static_ip) || defaultIp;
+			var pending = !!(ap && ap.pending_renew && staticIp && liveIp && liveIp !== staticIp);
+			var title = peerMap[customKey] || (ap && ap.name) || defaultTitle;
+			var ipPart = liveIp;
+			var cnt = (ap && ap.client_count != null) ? ap.client_count : (swPort && swPort.mac_count > 1 ? swPort.mac_count - 1 : null);
+			var cntStr = (cnt != null && cnt > 0) ? (' · ' + cnt + '终端') : (extraHint ? (' · ' + extraHint) : '');
+			var rateStr = up ? (' · ↓' + formatBpsCompact(swPort.rx_bps) + ' ↑' + formatBpsCompact(swPort.tx_bps)) : ' · 离线';
+			var badge = !up ? '离线' : (pending ? ('待→.' + staticIp.split('.')[3]) : '在线');
+			var tone = !up ? 'is-warn' : (pending ? 'is-info' : 'is-ok');
+			return {
+				title: title,
+				sub: ipPart + cntStr + rateStr,
+				badge: badge,
+				tone: tone,
+				up: up
+			};
+		}
+		var ap1 = buildApCardSpec(p1Sw, 'sw99:P1', '主卧 AP', '192.168.1.96', 'TL-7DR6560');
+		var ap3 = buildApCardSpec(p3Sw, 'sw99:P3', '客厅 AP', '192.168.1.95', '含PVE/IoT');
 		if (hasEt) {
 			var etPeers = easytier.peers || [];
 			var etMain = etPeers.find(function(ep) { return ep.ipv4 === '10.144.144.2'; }) || etPeers[0];
-			var etSub = (easytier.self_ip || '10.144.144.5') + ' · ' + etPeers.length + ' 节点' + (etMain && etMain.lat_ms != null ? (' · 办公室 ' + Math.round(etMain.lat_ms) + 'ms') : '');
-			drawLeafCard(685, 352, 280, 'mesh', 'EasyTier 异地组网 (et0)', etSub, true);
+			var etSub = (easytier.self_ip || '10.144.144.5') + ' · ' + etPeers.length + '节点' + (etMain && etMain.lat_ms != null ? (' · 办公室 ' + Math.round(etMain.lat_ms) + 'ms') : '');
+			drawLeafCard(etLayout.x, 372, etLayout.w, 'mesh', 'EasyTier 组网', etSub, 'et0', 'is-info');
 		}
+		drawLeafCard(ap1Layout.x, 372, ap1Layout.w, 'ap', ap1.title, ap1.sub, ap1.badge, ap1.tone);
+		drawLeafCard(ap3Layout.x, 372, ap3Layout.w, 'ap', ap3.title, ap3.sub, ap3.badge, ap3.tone);
 
 		// Connection dots & live throughput tags
 		addPortDot(215, 62, !!p0Pon.link_up);
 		addPortDot(215, 106, !!p0Pon.link_up);
 		addPortDot(785, 62, !!p1Pon.link_up);
 		addPortDot(785, 106, !!p1Pon.link_up);
-		addPortDot(260, 182, !!p0Lan1.up);
+		addPortDot(275, 182, !!p0Lan1.up);
 		addPortDot(swP0X, 220, !!p0Lan1.up);
-		addPortDot(740, 182, !!p1Lan1.up);
+		addPortDot(735, 182, !!p1Lan1.up);
 		addPortDot(swP1X, 220, !!p1Lan1.up);
+		if (hasEt) {
+			addPortDot(125, 182, true);
+			addPortDot(etLayout.cx, 372, true);
+		}
+		addPortDot(p1PortX, 326, !!(p1Sw && p1Sw.up));
+		addPortDot(ap1Layout.cx, 372, !!(p1Sw && p1Sw.up));
+		addPortDot(p3PortX, 326, !!(p3Sw && p3Sw.up));
+		addPortDot(ap3Layout.cx, 372, !!(p3Sw && p3Sw.up));
 
 		var p0PonRate = p0PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p0PonPort.rx_bps) + ' ↑' + formatBpsCompact(p0PonPort.tx_bps)) : (p0PonPort.speed_label || 'XGPON');
 		var p1PonRate = p1PonPort.rx_bps != null ? ('↓' + formatBpsCompact(p1PonPort.rx_bps) + ' ↑' + formatBpsCompact(p1PonPort.tx_bps)) : (p1PonPort.speed_label || 'XGPON');
 		addEdgeTag(215, 84, p0PonRate, !!p0Pon.link_up);
 		addEdgeTag(785, 84, p1PonRate, !!p1Pon.link_up);
 		addEdgeTag(500, 144, 'VRRP ' + (p1.rtt_ms != null ? (p1.rtt_ms.toFixed(1) + 'ms') : '心跳'), !!(p0.online && p1.online));
-		addEdgeTag(Math.round((260 + swP0X) / 2), 200, swP0Tag, !!p0Lan1.up);
-		addEdgeTag(Math.round((740 + swP1X) / 2), 200, swP1Tag, !!p1Lan1.up);
+		addEdgeTag(Math.round((275 + swP0X) / 2), 200, swP0Tag, !!p0Lan1.up);
+		addEdgeTag(Math.round((735 + swP1X) / 2), 200, swP1Tag, !!p1Lan1.up);
+		if (hasEt)
+			addEdgeTag(Math.round((125 + etLayout.cx) / 2), 278, 'et0 隧道', true);
+		addEdgeTag(Math.round((p1PortX + ap1Layout.cx) / 2), 349, 'P1 ↔ ' + ((p1Sw && p1Sw.speed_label) || '2.5G'), !!(p1Sw && p1Sw.up));
+		addEdgeTag(Math.round((p3PortX + ap3Layout.cx) / 2), 349, 'P3 ↔ ' + ((p3Sw && p3Sw.speed_label) || '2.5G'), !!(p3Sw && p3Sw.up));
 
 		return svg;
 	}

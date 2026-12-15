@@ -460,14 +460,29 @@ function hex_to_int(v) {
 
 function read_ip_neigh_macs() {
 	let mac_to_ip = {};
+	let stale_mac = {};
 	let raw = run_cmd('ip neigh show dev br-lan 2>/dev/null');
 	for (let line in split(raw, '\n')) {
 		let m = match(line, /^(\d+\.\d+\.\d+\.\d+)\s+lladdr\s+([0-9a-fA-F:]{17})\s+(\S+)/);
 		if (m && m[3] != 'FAILED') {
 			let mac = lc(m[2]);
 			let ip = m[1];
-			if (!mac_to_ip[mac])
+			let is_stale = (m[3] == 'STALE');
+			if (!mac_to_ip[mac] || (!is_stale && stale_mac[mac])) {
 				mac_to_ip[mac] = ip;
+				stale_mac[mac] = is_stale;
+			}
+		}
+	}
+	let leases = fs.readfile('/tmp/dhcp.leases');
+	if (leases) {
+		for (let line in split(leases, '\n')) {
+			let f = split(trim(line), /\s+/);
+			if (length(f) >= 3 && length(f[1]) == 17) {
+				let mac = lc(f[1]);
+				if (!mac_to_ip[mac])
+					mac_to_ip[mac] = f[2];
+			}
 		}
 	}
 	for (let dev in ['br-lan', 'lan1']) {
@@ -479,6 +494,58 @@ function read_ip_neigh_macs() {
 		}
 	}
 	return mac_to_ip;
+}
+
+function read_lan_ap_meta() {
+	let ap_by_mac = {};
+	let host_by_mac = {};
+	let alias_by_mac = {};
+	try {
+		let uci_mod = require('uci');
+		let cur = uci_mod ? uci_mod.cursor() : null;
+		if (cur) {
+			cur.load('dhcp');
+			cur.foreach('dhcp', 'host', (s) => {
+				let mac = lc(trim('' + (s?.mac ?? '')));
+				if (length(mac) == 17) {
+					host_by_mac[mac] = {
+						name: trim('' + (s?.name ?? '')),
+						static_ip: trim('' + (s?.ip ?? ''))
+					};
+				}
+			});
+			cur.load('rtl9617c_qos_v2');
+			cur.foreach('rtl9617c_qos_v2', 'audit_device', (s) => {
+				let mac = lc(trim('' + (s?.mac ?? '')));
+				let nm = trim('' + (s?.name ?? ''));
+				if (length(mac) == 17 && length(nm))
+					alias_by_mac[mac] = nm;
+			});
+		}
+	} catch (e) {}
+
+	let all_macs = {};
+	for (let k in keys(host_by_mac)) all_macs[k] = true;
+	for (let k in keys(alias_by_mac)) all_macs[k] = true;
+	for (let mac in keys(all_macs)) {
+		let h = host_by_mac[mac];
+		let aname = alias_by_mac[mac] ?? '';
+		let hname = lc(h?.name ?? '');
+		let is_ap = (substr(hname, 0, 3) == 'ap-') ||
+			!!match(aname, /(主卧|客厅|书房|次卧|二楼|三楼|楼上|楼下|走廊)\s*AP/);
+		if (!is_ap)
+			continue;
+		let label = length(aname) ? aname :
+			(hname == 'ap-master-bedroom' ? '主卧 AP' :
+			(hname == 'ap-livingroom' ? '客厅 AP' : (h?.name || '无线 AP')));
+		ap_by_mac[mac] = {
+			mac,
+			name: label,
+			hostname: length(h?.name ?? '') ? h.name : null,
+			static_ip: length(h?.static_ip ?? '') ? h.static_ip : null
+		};
+	}
+	return ap_by_mac;
 }
 
 function fetch_switch_l2(url, log_to_phys, mac_to_ip) {
@@ -561,10 +628,12 @@ export function fetch_switch(switch_url, prev_switch, now, ha_peers) {
 			log_to_phys['' + item.logPort] = +item.portNum;
 	}
 
+	let mac_to_ip = read_ip_neigh_macs();
+	let ap_meta = read_lan_ap_meta();
 	let l2_by_port = prev_switch?.l2_by_port ?? null;
 	let l2_at = prev_switch?.l2_at ?? 0;
 	if (!l2_by_port || (now - l2_at) >= 15) {
-		l2_by_port = fetch_switch_l2(url, log_to_phys, read_ip_neigh_macs());
+		l2_by_port = fetch_switch_l2(url, log_to_phys, mac_to_ip);
 		l2_at = now;
 	}
 
@@ -602,16 +671,46 @@ export function fetch_switch(switch_url, prev_switch, now, ha_peers) {
 				tx_bps = ((tx_bytes - prev.tx_bytes) * 8.0) / dt;
 		}
 		let l2p = l2_by_port['' + pnum];
-		let mac_count = l2p ? length(keys(l2p.macs)) : 0;
+		let port_macs = l2p ? keys(l2p.macs) : [];
+		let mac_count = length(port_macs);
 		let port_ips = l2p ? keys(l2p.ips) : [];
+		for (let pmac in port_macs) {
+			let pip = mac_to_ip[pmac];
+			if (pip && index(port_ips, pip) < 0)
+				push(port_ips, pip);
+		}
 		let detected_peer = null;
 		let detected_ip = null;
+		let ap_info = null;
 		for (let pip in port_ips) {
 			if (peer_ip_label[pip]) {
 				detected_peer = peer_ip_label[pip];
 				detected_ip = pip;
 				break;
 			}
+		}
+		for (let pmac in port_macs) {
+			let am = ap_meta[pmac];
+			if (!am)
+				continue;
+			let live_ip = mac_to_ip[pmac] ?? am.static_ip ?? null;
+			let pending_renew = !!(am.static_ip && live_ip && live_ip != am.static_ip);
+			ap_info = {
+				mac: pmac,
+				name: am.name,
+				hostname: am.hostname,
+				ip: live_ip,
+				static_ip: am.static_ip,
+				pending_renew,
+				client_count: (mac_count > 1) ? (mac_count - 1) : 0
+			};
+			if (!detected_peer) {
+				let short_ip = live_ip ? replace(live_ip, /^192\.168\.1\./, '.') : '';
+				let sfx = (pending_renew && am.static_ip) ? ('→' + replace(am.static_ip, /^192\.168\.1\./, '.')) : '';
+				detected_peer = am.name + (length(short_ip) ? (' ' + short_ip) : '') + sfx;
+				detected_ip = live_ip;
+			}
+			break;
 		}
 		if (!detected_peer && mac_count > 0)
 			detected_peer = mac_count + ' 台设备';
@@ -628,6 +727,7 @@ export function fetch_switch(switch_url, prev_switch, now, ha_peers) {
 			mac_count,
 			detected_peer,
 			detected_ip,
+			ap_info,
 			rx_bytes,
 			tx_bytes,
 			rx_bps,
